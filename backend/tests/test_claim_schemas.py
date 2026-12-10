@@ -69,7 +69,7 @@ def test_missing_optional_fields_use_none_defaults() -> None:
 
 @pytest.mark.parametrize(
     "field",
-    ["claim_id", "policy_id", "domain", "incident", "estimated_amount_eur", "attachments"],
+    ["claim_id", "policy_id", "incident", "estimated_amount_eur", "attachments"],
 )
 def test_missing_required_claim_fields_are_rejected(field: str) -> None:
     data = valid_claim_data()
@@ -78,12 +78,18 @@ def test_missing_required_claim_fields_are_rejected(field: str) -> None:
         Claim.model_validate(data)
 
 
-@pytest.mark.parametrize("domain", ["home", ""])
-def test_only_auto_domain_is_allowed(domain: str) -> None:
+@pytest.mark.parametrize("domain", ["health", "home", "AUTO", "", None, 123])
+def test_only_auto_domain_is_allowed(domain: object) -> None:
     data = valid_claim_data()
     data["domain"] = domain
     with pytest.raises(ValidationError):
         Claim.model_validate(data)
+
+
+def test_domain_defaults_to_auto() -> None:
+    data = valid_claim_data()
+    data.pop("domain")
+    assert Claim.model_validate(data).domain == "auto"
 
 
 @pytest.mark.parametrize("field", ["claim_id", "policy_id"])
