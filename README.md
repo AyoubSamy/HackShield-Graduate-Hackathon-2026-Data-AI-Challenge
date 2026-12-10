@@ -41,6 +41,167 @@ Les images ne sont pas incluses dans GitHub en raison de leur taille ; chaque eq
 
 Le pack de cas synthetiques inclut aussi des declarations, polices, clauses de contrat et resultats attendus pour tester le flux complet : [data/synthetic-dataset/README.md](data/synthetic-dataset/README.md).
 
+## Infrastructure VeriClaim
+
+Cette infrastructure fournit le socle executable des futurs workflows. Elle ne traite pas encore de sinistres et ne réalise aucune inférence.
+
+### Architecture
+
+```mermaid
+flowchart LR
+    Browser[Browser] -->|HTTP :8501| Frontend[Streamlit frontend]
+    Frontend -->|HTTP backend:8000| Backend[FastAPI backend]
+    Backend -->|HTTP vision-service:8001| Vision[FastAPI vision service]
+    Backend -->|read-only| Data[(data and contracts)]
+    Backend -->|read/write| Results[(results)]
+    Backend -->|read/write| Uploads[(named uploads volume)]
+    Vision -->|read-only| Models[(vision-service/models)]
+```
+
+The three containers share the `vericlaim-network` bridge network. The browser talks to the frontend; the frontend calls only the backend; and the backend checks the vision service over HTTP. Model weights are optional, and the vision service starts without them.
+
+### Project structure
+
+```text
+backend/                 FastAPI API, settings, logging and vision HTTP client
+  app/api/               Health routes and API router
+  app/clients/           Outbound service clients
+  tests/                 Backend unit and integration tests
+vision-service/          FastAPI model availability service
+  app/api/               Health routes
+  app/inference/         Future inference integration
+  models/                Optional local model weights (not committed)
+  tests/                 Vision service tests
+frontend/                Streamlit status page and backend API client
+contracts/               Existing AXA JSON contracts (read-only in Docker)
+data/                    Existing synthetic claims and optional local datasets
+results/                 Writable output directory
+docker-compose.yml       Three-service local infrastructure
+```
+
+### Service responsibilities
+
+| Service | Responsibility | Host URL |
+| --- | --- | --- |
+| `backend` | API health and vision dependency status | http://localhost:8000 |
+| `vision-service` | Health and model file availability | http://localhost:8001 |
+| `frontend` | Infrastructure status UI | http://localhost:8501 |
+
+The backend exposes `GET /`, `GET /health`, `GET /health/vision`, and Swagger documentation at `/docs`. The vision service exposes `GET /`, `GET /health`, and `/docs`. The frontend retrieves status through backend HTTP requests and reports outages without stopping the page.
+
+### Prerequisites
+
+- Docker Desktop with Docker Compose v2, running on Windows.
+- Git for source control.
+- Python 3.11 for running the services or tests outside Docker.
+
+### Environment configuration
+
+Compose uses safe defaults and does not require a `.env` file. To customize ports or settings in PowerShell, copy the example and edit `.env`:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+The key settings are `BACKEND_PORT` (8000), `VISION_PORT` (8001), `FRONTEND_PORT` (8501), `VISION_SERVICE_URL` (`http://vision-service:8001`), `BACKEND_URL` (`http://backend:8000`), `MODEL_PATH` (`/app/models/best.pt`) and `HTTP_TIMEOUT` (10 seconds). Leave secrets out of Git. No external API keys are required to start the infrastructure.
+
+### Start and stop with Docker Compose
+
+Run from this repository directory:
+
+```powershell
+docker compose up --build
+```
+
+Wait for health checks and inspect service state:
+
+```powershell
+docker compose up --build -d --wait
+docker compose ps
+```
+
+Use the host URLs listed above. Check health in PowerShell:
+
+```powershell
+Invoke-RestMethod http://localhost:8000/health
+Invoke-RestMethod http://localhost:8000/health/vision
+Invoke-RestMethod http://localhost:8001/health
+```
+
+Open the API documentation at http://localhost:8000/docs and http://localhost:8001/docs. The Streamlit page is at http://localhost:8501.
+
+Stop containers and the Compose network:
+
+```powershell
+docker compose down
+```
+
+Uploaded documents remain in the named `vericlaim-uploads` volume. Results are written to the local `results/` directory. Input `data/`, `contracts/`, and model files are mounted read-only. `docker compose down -v` removes named volumes and their contents.
+
+### Run services individually
+
+In separate PowerShell terminals, install each service's dependencies and launch Uvicorn or Streamlit:
+
+```powershell
+Push-Location backend
+python -m pip install -r requirements.txt
+$env:VISION_SERVICE_URL = "http://127.0.0.1:8001"
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+Pop-Location
+```
+
+```powershell
+Push-Location vision-service
+python -m pip install -r requirements.txt
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8001
+Pop-Location
+```
+
+```powershell
+Push-Location frontend
+python -m pip install -r requirements.txt
+$env:BACKEND_URL = "http://127.0.0.1:8000"
+python -m streamlit run app.py --server.address=0.0.0.0 --server.port=8501
+Pop-Location
+```
+
+### Tests and validation
+
+Install development dependencies and run each service's tests from its directory:
+
+```powershell
+Push-Location backend
+python -m pip install -r requirements-dev.txt
+python -m pytest tests
+Pop-Location
+
+Push-Location vision-service
+python -m pip install -r requirements-dev.txt
+python -m pytest tests
+Pop-Location
+
+Push-Location frontend
+python -m pip install -r requirements-dev.txt
+python -m pytest tests
+Pop-Location
+```
+
+Validate Compose configuration and container health with:
+
+```powershell
+docker compose config --quiet
+docker compose up --build -d --wait
+docker compose ps
+```
+
+### Troubleshooting
+
+- If Docker reports a pipe or daemon connection error on Windows, start Docker Desktop and confirm the current user can access its engine.
+- If a host port is occupied, set `BACKEND_PORT`, `VISION_PORT`, or `FRONTEND_PORT` in `.env` and restart Compose.
+- If `/health/vision` reports `degraded`, inspect `docker compose logs vision-service`; backend health remains independent.
+- `model_available: false` is expected until `vision-service/models/best.pt` is supplied locally. Model weights are not downloaded by this project.
+- Inspect logs with `docker compose logs --follow backend vision-service frontend`.
+
 
 
 ## Principes non negociables
