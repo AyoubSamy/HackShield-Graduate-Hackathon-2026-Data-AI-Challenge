@@ -1,15 +1,12 @@
 """Optional explanation of a validated contractual reasoning result."""
 
-import json
-
-import httpx
 from pydantic import BaseModel, ConfigDict
 
+from app.clients.groq_json import request_groq_json
 from app.core.config import Settings
 from app.core.logging import logger
 from app.schemas.contract_reasoning import ContractReasoningInput, ContractReasoningResult
 
-_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions"
 _SYSTEM_MESSAGE = (
     "Rédige une justification contractuelle en français, en deux phrases maximum, "
     "à partir de la conclusion, des preuves et des clauses fournies. "
@@ -52,33 +49,10 @@ class GroqContractClient:
                 for item in data.evidences if item.evidence_id in ids
             ],
         }
-        try:
-            response = httpx.post(
-                _COMPLETIONS_URL,
-                headers={"Authorization": f"Bearer {self._settings.groq_api_key.get_secret_value().strip()}"},
-                timeout=self._settings.http_timeout,
-                json={
-                    "model": self._settings.groq_model,
-                    "messages": [
-                        {"role": "system", "content": _SYSTEM_MESSAGE},
-                        {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
-                    ],
-                    "reasoning_effort": "low",
-                    "response_format": {
-                        "type": "json_schema",
-                        "json_schema": {
-                            "name": "contract_explanation",
-                            "strict": True,
-                            "schema": _Explanation.model_json_schema(),
-                        },
-                    },
-                },
-            )
-            response.raise_for_status()
-            content = response.json()["choices"][0]["message"]["content"]
-            generated = _Explanation.model_validate_json(content)
-        except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError) as exc:
-            logger.warning("Groq contract explanation unavailable (%s)", type(exc).__name__)
+        generated = request_groq_json(
+            self._settings, "contract_explanation", _Explanation, _SYSTEM_MESSAGE, context,
+        )
+        if generated is None:
             return result
 
         actual = {citation.clause_id: set(citation.evidence_ids) for citation in generated.citations}

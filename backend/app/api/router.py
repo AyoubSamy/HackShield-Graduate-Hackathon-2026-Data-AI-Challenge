@@ -1,8 +1,10 @@
 from fastapi import APIRouter
 
 from app.api.routes.contract_reasoning import router as contract_reasoning_router
+from app.api.routes.fraud_analysis import router as fraud_analysis_router
 from app.api.routes.health import router as health_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
 api_router.include_router(contract_reasoning_router)
+api_router.include_router(fraud_analysis_router)

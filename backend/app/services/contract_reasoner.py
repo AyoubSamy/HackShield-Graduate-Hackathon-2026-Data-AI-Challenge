@@ -1,25 +1,27 @@
 """Contractual reasoning for the synthetic motor policy."""
 
 import json
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
-from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Generic, TypeVar
 
 from pydantic import TypeAdapter
 
 from app.schemas.contract_reasoning import (
     ClauseCitation,
-    ContractEvidence,
     ContractReasoningInput,
     ContractReasoningResult,
     Policy,
 )
 from app.services.contract_retrieval import ContractIndex
+from app.services.evidence_facts import (
+    Fact,
+    estimate_evidence as _estimate_evidence,
+    evidence_ids as _ids,
+    parse_date as _date,
+    parse_money as _money,
+    read_fact as _fact,
+)
 
-T = TypeVar("T")
 _POLICIES = TypeAdapter(list[Policy])
 
 _CLAUSE_QUERIES = {
@@ -36,12 +38,6 @@ class CitationInvalid(ValueError):
     """The retrieved clause or its supporting evidence failed validation."""
 
 
-@dataclass(frozen=True)
-class Fact(Generic[T]):
-    value: T
-    ids: tuple[str, ...]
-
-
 def _text(value: object) -> str | None:
     return value.strip() or None if isinstance(value, str) else None
 
@@ -51,58 +47,8 @@ def _side(value: object) -> str | None:
     return side if side in {"front", "rear", "left", "right", "lateral"} else None
 
 
-def _date(value: object) -> date | None:
-    if isinstance(value, str):
-        try:
-            return date.fromisoformat(value)
-        except ValueError:
-            return None
-    return None
-
-
-def _money(value: object) -> Decimal | None:
-    if type(value) not in (int, float, Decimal):
-        return None
-    amount = Decimal(str(value))
-    if not amount.is_finite() or amount < 0 or amount.as_tuple().exponent < -2:
-        return None
-    return amount
-
-
 def _boolean(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
-
-
-def _fact(
-    data: ContractReasoningInput, source: str, key: str, parse: Callable[[object], T | None],
-    *, evidence: Iterable[ContractEvidence] | None = None,
-) -> Fact[T] | None:
-    values: dict[T, list[str]] = {}
-    for item in data.evidences if evidence is None else evidence:
-        if item.source_type == source and key in item.attributes and item.confidence > 0:
-            value = parse(item.attributes[key])
-            if value is None:
-                return None
-            values.setdefault(value, []).append(item.evidence_id)
-    if len(values) != 1:
-        return None
-    value, ids = next(iter(values.items()))
-    return Fact(value, tuple(ids))
-
-
-def _estimate_evidence(data: ContractReasoningInput) -> list[ContractEvidence]:
-    documents: dict[str, list[ContractEvidence]] = {}
-    for item in data.evidences:
-        if item.source_type == "pdf" and item.confidence > 0 and (
-            "amount_eur" in item.attributes or "estimate_date" in item.attributes
-        ):
-            source = item.source_ref.partition("#")[0] if item.source_ref else ""
-            documents.setdefault(source or item.evidence_id, []).append(item)
-    return next(iter(documents.values())) if len(documents) == 1 else []
-
-
-def _ids(*facts: Fact | None) -> list[str]:
-    return list(dict.fromkeys(evidence_id for fact in facts if fact for evidence_id in fact.ids))
 
 
 class ContractReasoner:

@@ -125,3 +125,50 @@ cette explication si ses références correspondent à celles du résultat local
 Le statut de couverture et le montant restent calculés en Python. La réponse expose
 `explanation_source`, qui vaut `groq` si la génération a été acceptée et `local`
 si la clé est vide, si le service échoue ou si la validation rejette la génération.
+
+## Agrégateur de fraude
+
+`POST /claims/fraud-analysis` reçoit les mêmes observations structurées que le
+raisonneur contractuel. Il compare les dates `incident_date` et `estimate_date`,
+puis `estimated_amount_eur` (formulaire) et `amount_eur` (devis). Les signaux
+incluent les identifiants des preuves comparées. Les deux règles s’appliquent
+au scénario collision du jeu synthétique.
+
+Le score du prototype ajoute 0,45 lorsque le devis précède le sinistre et 0,35
+lorsque l’écart dépasse 30 % du plus grand des deux montants. Le seuil de revue
+est fixé à 0,70 pour ces cas de démonstration. Une comparaison non évaluable
+est listée dans `unavailable_checks`. Si les signaux disponibles ne suffisent
+pas à atteindre le seuil et qu’une comparaison manque, le risque est `unknown`
+et le score est `null`. Un signal ou un score élevé oriente le dossier vers
+un examen, où les explications possibles sont vérifiées.
+
+Avec Groq, l’agrégateur compare aussi le récit du formulaire et la zone observée
+sur l’image lorsque les deux sont disponibles. Il conserve le signal faible
+si la réponse cite les deux identifiants fournis. Ce signal est affiché à côté
+du score. Le CSV d’entraînement ne fournit ni récits ni devis pour apprendre
+à intégrer ces signaux au modèle.
+
+Le script `scripts/train_fraud_model.py` entraîne une référence tabulaire distincte
+sur `data/raw/fraud/fraud_oracle.csv`. Il utilise un découpage stratifié
+entraînement/validation/test de 70/15/15. Dans la partie entraînement, une
+validation croisée à trois plis compare le modèle initial à des variantes
+de faible profondeur avec davantage de contexte sur la police, le véhicule
+et l’accident. Les identifiants, les attributs démographiques et le champ
+`Fault` sont exclus, ce dernier pouvant refléter une information établie
+après la déclaration initiale. La précision moyenne (average precision) sert
+à comparer les variantes, car les fraudes sont minoritaires. La sélection
+retient la première variante dans l’ordre de complexité dont le score moyen
+est à moins d’une erreur standard du meilleur score. Le seuil est
+choisi en maximisant le F1 sur la partie validation. Le rapport compare ensuite
+le modèle retenu et le modèle initial sur la même partie test. Il indique aussi
+l’écart des scores de validation croisée entre apprentissage et validation.
+Pour reproduire l’entraînement depuis la racine du dépôt :
+
+```powershell
+py -m pip install -r backend/requirements-fraud.txt
+py scripts/train_fraud_model.py
+```
+
+Le modèle et son rapport sont écrits localement dans `results/fraud/`. L’API
+utilise le score à règles tant que le pipeline de dossiers ne fournit pas les
+variables tabulaires nécessaires au modèle entraîné.
