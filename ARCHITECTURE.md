@@ -189,6 +189,9 @@ et distingue une preuve indisponible d’une contradiction.
 
 Quand Groq est configuré, il recoupe le récit du formulaire et les observations
 des autres modalités, avec les résultats contractuels et de fraude en contexte.
+Une vue sans dommage visible ne suffit pas à contredire un choc léger. Pour
+contester une exclusion de panne mécanique, la preuve comparée doit rapporter
+explicitement une collision. Un devis de carrosserie seul ne suffit pas.
 Il renvoie des constats structurés et deux extraits textuels par constat. Le code
 vérifie les identifiants, la provenance et la correspondance exacte des extraits
 avec les preuves avant d’accepter la réponse. Les constats retenus conservent ces

@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings, get_settings
 from app.main import app
+from app.schemas.claim_evidence import ClaimEvidence
 from app.schemas.claim_evidence import ClaimEvidenceInput
 from app.schemas.consistency_audit import ConsistencyAuditInput
 from app.services.consistency_audit import audit_consistency
@@ -53,6 +54,54 @@ def test_invalid_upstream_reference_prevents_accepting_contract_conclusion(monke
     assert result.llm_status == "skipped"
     assert result.issue_details[0].code == "citation_invalid"
     assert "ev-invented" not in result.issue_details[0].evidence_ids
+
+
+@pytest.mark.parametrize(("case", "expected"), [(2, "ambiguous"), (4, "consistent")])
+def test_inconclusive_material_is_not_sent_as_a_competing_account(case, expected, monkeypatch):
+    data = _audit_input(case)
+    if case == 2:
+        data.evidence_store.evidences.append(ClaimEvidence(
+            evidence_id="ev-front-image",
+            source_type="image",
+            claim="No notable damage is visible on the front bumper.",
+            confidence=1,
+            attributes={"severity": "none"},
+        ))
+    else:
+        data.evidence_store.evidences[1].claim = "The estimate lists repairs to the left front door."
+
+    def fail_if_called(*args, **kwargs):
+        pytest.fail("The claim does not contain an eligible competing account")
+
+    monkeypatch.setattr(httpx, "post", fail_if_called)
+    result = audit_consistency(data, Settings(groq_api_key="test"))
+    assert result.consistency.status == expected
+    assert result.llm_status == "skipped"
+
+
+def test_mechanical_exclusion_still_checks_an_explicit_collision_report(monkeypatch):
+    data = _audit_input(4)
+    evidence = data.evidence_store.evidences[1]
+    evidence.claim = "The police report confirms a collision."
+    evidence.attributes["incident_type"] = "collision"
+
+    def mock_post(url, **kwargs):
+        content = json.dumps({"findings": [{
+            "severity": "contradiction",
+            "description": "Le rapport signale une collision contrairement à la déclaration.",
+            "excerpts": [
+                {"evidence_id": "ev-declaration", "quote": "without a collision"},
+                {"evidence_id": "ev-estimate", "quote": "confirms a collision"},
+            ],
+        }]})
+        return httpx.Response(200, request=httpx.Request("POST", url), json={
+            "choices": [{"message": {"content": content}}],
+        })
+
+    monkeypatch.setattr(httpx, "post", mock_post)
+    result = audit_consistency(data, Settings(groq_api_key="test"))
+    assert result.consistency.status == "inconsistent"
+    assert result.llm_status == "applied"
 
 
 def test_rejects_amount_higher_than_the_quote():
