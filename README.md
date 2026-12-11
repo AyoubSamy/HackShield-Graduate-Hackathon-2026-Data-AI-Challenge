@@ -45,6 +45,11 @@ Le pack de cas synthetiques inclut aussi des declarations, polices, clauses de c
 
 Cette infrastructure integre l'inference locale des dommages sur image avec le checkpoint VeriClaim V6. Les agents produisent des preuves d'extraction, mais aucune decision de couverture ou de fraude n'est prise.
 
+Cette infrastructure fournit le socle du workflow. Le backend expose aussi
+`POST /claims/contract-reasoning` pour évaluer la couverture du contrat synthétique
+à partir de preuves déjà extraites. Le format des preuves et des citations est
+décrit dans [ARCHITECTURE.md](ARCHITECTURE.md#raisonnement-contractuel).
+
 ### Architecture
 
 ```mermaid
