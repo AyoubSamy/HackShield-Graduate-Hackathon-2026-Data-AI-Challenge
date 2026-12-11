@@ -229,3 +229,25 @@ faible confiance des preuves citées. La valeur zéro accompagne une
 abstention. Le seuil de confiance des preuves pour une route automatique
 est fixé à 0,65 dans le prototype. `llm_status` indique le résultat de l’appel
 au modèle.
+
+## Rédacteur de sortie
+
+`POST /claims/output-letter` reçoit la décision structurée renvoyée
+par `POST /claims/arbitration`. Le service reçoit la référence du dossier, la
+couverture proposée, la route, le montant éligible et les citations via cette
+décision. Il ne consulte ni l’EvidenceStore ni les pièces.
+
+La réponse est un projet de lettre en français avec un objet et un corps
+(`status: draft`). Le backend compose le paragraphe qui décrit la proposition
+de couverture, le montant éligible et les références contractuelles. Les routes
+`human_review` et `fraud_review` produisent toutes deux un avis d’examen
+complémentaire, sans indication du score ou des signaux internes de fraude.
+Une décision incompatible avec sa route ou son montant est rejetée.
+
+Lorsque le LLM est configuré, le service lui transmet uniquement le type de
+lettre et lui demande une ouverture et une clôture. Le backend conserve le
+paragraphe de décision. Si le texte produit contient, entre autres, un chiffre,
+un montant ou une mention de paiement, le service redemande une formulation
+une fois. Si la génération échoue ou reste invalide, il utilise des formules
+locales. Le champ `llm_status` indique le résultat de la génération.
+Le projet est retourné à l’appelant pour vérification avant tout envoi.
