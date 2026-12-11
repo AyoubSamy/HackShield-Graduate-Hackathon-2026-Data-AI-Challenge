@@ -79,6 +79,23 @@ class GeminiClient:
         text_content: Sequence[str] = (),
     ) -> T:
         """Send explicit text and optional image/PDF bytes; validate JSON output."""
+        result, _usage = self.generate_structured_with_usage(
+            prompt,
+            response_model,
+            attachments=attachments,
+            text_content=text_content,
+        )
+        return result
+
+    def generate_structured_with_usage(
+        self,
+        prompt: str,
+        response_model: type[T],
+        *,
+        attachments: Sequence[GeminiAttachment] = (),
+        text_content: Sequence[str] = (),
+    ) -> tuple[T, dict[str, int | None] | None]:
+        """Validate structured output and return SDK usage metadata when present."""
         contents = self._build_contents(prompt, attachments, text_content)
         if not isinstance(response_model, type) or not issubclass(response_model, BaseModel):
             raise GeminiClientError("invalid_input", "response_model must be a Pydantic model class.")
@@ -95,12 +112,13 @@ class GeminiClient:
 
         try:
             payload = json.loads(response_text)
-            return response_model.model_validate(payload)
+            validated = response_model.model_validate(payload)
         except (json.JSONDecodeError, ValidationError, ValueError):
             raise GeminiClientError(
                 "invalid_output",
                 "Gemini returned structured content that does not match the requested model.",
             ) from None
+        return validated, _usage_metadata(response)
 
     def close(self) -> None:
         """Release the SDK client's HTTP resources when the caller is finished."""
@@ -205,6 +223,22 @@ def _enum_name(value: Any) -> str:
     if value is None:
         return ""
     return str(getattr(value, "name", value)).rsplit(".", 1)[-1].upper()
+
+
+def _usage_metadata(response: Any) -> dict[str, int | None] | None:
+    usage = getattr(response, "usage_metadata", None)
+    if usage is None:
+        return None
+    source_names = {
+        "input_tokens": "prompt_token_count",
+        "output_tokens": "candidates_token_count",
+        "thinking_tokens": "thoughts_token_count",
+    }
+    values: dict[str, int | None] = {}
+    for field, source in source_names.items():
+        value = getattr(usage, source, None)
+        values[field] = value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+    return values if any(value is not None for value in values.values()) else None
 
 
 def _gemini_response_schema(response_model: type[BaseModel]) -> dict[str, Any]:

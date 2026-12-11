@@ -176,6 +176,27 @@ def test_text_only_request_uses_configured_model_and_caller_schema() -> None:
     assert call["config"].response_schema is not SampleResult
 
 
+def test_structured_request_returns_provider_usage_when_sdk_reports_it() -> None:
+    response = _response('{"label":"claim","count":2}')
+    response.usage_metadata = SimpleNamespace(
+        prompt_token_count=321,
+        candidates_token_count=45,
+        thoughts_token_count=12,
+    )
+    client, _sdk = _client(response)
+
+    result, usage = client.generate_structured_with_usage("Extract a count", SampleResult)
+
+    assert result == SampleResult(label="claim", count=2)
+    assert usage == {"input_tokens": 321, "output_tokens": 45, "thinking_tokens": 12}
+
+
+def test_structured_request_reports_unavailable_usage_as_none() -> None:
+    client, _sdk = _client(_response('{"label":"claim","count":2}'))
+    _result, usage = client.generate_structured_with_usage("Extract a count", SampleResult)
+    assert usage is None
+
+
 def test_gemini_schema_omits_unsupported_additional_properties_but_pydantic_stays_strict() -> None:
     client, sdk = _client(_response('{"label":"ok","unexpected":true}'))
 
