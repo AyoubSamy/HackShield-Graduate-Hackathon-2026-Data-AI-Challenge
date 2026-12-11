@@ -172,3 +172,27 @@ py scripts/train_fraud_model.py
 Le modèle et son rapport sont écrits localement dans `results/fraud/`. L’API
 utilise le score à règles tant que le pipeline de dossiers ne fournit pas les
 variables tabulaires nécessaires au modèle entraîné.
+
+## Audit de cohérence
+
+`POST /claims/consistency-audit` reçoit trois objets liés au même `claim_id` :
+`evidence_store` (dossier et observations en amont de l’audit),
+`contract_reasoning` (sortie du raisonneur) et `fraud_analysis` (sortie de
+l’agrégateur). La réponse contient `consistency.status` et `consistency.issues`,
+compatibles avec le schéma EvidenceStore. `issue_details` fournit les codes et
+les identifiants de preuve, et `requires_review` indique qu’un problème exige
+un examen avant l’arbitrage.
+
+Le code contrôle les références en amont et vérifie qu’un montant éligible est
+étayé par le devis cité. Il reprend les contradictions traçables de l’agrégateur
+et distingue une preuve indisponible d’une contradiction.
+
+Quand Groq est configuré, il recoupe le récit du formulaire et les observations
+des autres modalités, avec les résultats contractuels et de fraude en contexte.
+Il renvoie des constats structurés et deux extraits textuels par constat. Le code
+vérifie les identifiants, la provenance et la correspondance exacte des extraits
+avec les preuves avant d’accepter la réponse. Les constats retenus conservent ces
+extraits pour permettre la vérification. Le champ `llm_status` indique si
+l’appel à Groq était désactivé, a été ignoré, a échoué ou si la réponse a été
+rejetée ou acceptée. Les contrôles déterministes restent disponibles dans
+tous les cas.
