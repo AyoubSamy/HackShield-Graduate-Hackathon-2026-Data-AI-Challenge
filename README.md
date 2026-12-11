@@ -43,7 +43,23 @@ Le pack de cas synthetiques inclut aussi des declarations, polices, clauses de c
 
 ## Infrastructure VeriClaim
 
-Cette infrastructure integre l'inference locale des dommages sur image avec le checkpoint VeriClaim V6. Les agents produisent des preuves d'extraction, mais aucune decision de couverture ou de fraude n'est prise.
+### Portails client et agent
+
+L’interface Next.js, TypeScript et Tailwind est disponible sur
+http://127.0.0.1:3000 après `docker compose up --build -d`.
+L’espace client permet de déposer un formulaire et des pièces, puis de
+suivre le dossier avec la référence retournée. L’espace agent
+(`/agent`) affiche la file, permet de télécharger les pièces et d’enregistrer
+une décision motivée. La décision est consultable dans le suivi client.
+
+Le backend réutilise l’ingestion et stocke les dossiers et pièces dans
+`portal.sqlite3` sur le volume d’uploads. Le dépôt passe en revue manuelle.
+Le traitement automatique des dépôts dépend du raccordement des agents
+d’extraction à l’EvidenceStore. Le portail est destiné aux données
+synthétiques sur l’interface locale de la machine et fonctionne sans comptes
+ni clé LLM.
+
+Le backend expose aussi une analyse multipart avec les agents et la vision CPU V6. Voir la section Analyse de sinistre.
 
 Cette infrastructure fournit le socle du workflow. Le backend expose aussi
 `POST /claims/contract-reasoning` pour évaluer la couverture du contrat synthétique
@@ -54,22 +70,22 @@ décrit dans [ARCHITECTURE.md](ARCHITECTURE.md#raisonnement-contractuel).
 
 ```mermaid
 flowchart LR
-    Browser[Browser] -->|HTTP :8501| Frontend[Streamlit frontend]
-    Frontend -->|HTTP backend:8000| Backend[FastAPI backend]
-    Backend -->|HTTP image prediction| Vision[FastAPI CPU vision service]
+    Browser[Browser] -->|HTTP :3000| Web[Next.js client and agent portals]
+    Web -->|HTTP backend:8000| Backend[FastAPI backend]
+    Backend -->|HTTP image prediction| Vision[FastAPI vision service]
     Backend -->|read-only| Data[(data and contracts)]
     Backend -->|read/write| Results[(results)]
     Backend -->|read/write| Uploads[(named uploads volume)]
     Vision -->|read-only| Models[(vision-service/models)]
 ```
 
-The three containers share the `vericlaim-network` bridge network. The browser talks to the frontend; the frontend calls only the backend; and the backend sends prepared JPEG/PNG bytes to the vision service over HTTP. The backend securely rasterizes supported SVG before inference. The vision service can start without its model, but `/ready` remains unavailable and prediction is disabled until the pinned checkpoint is mounted.
+The three containers share the `vericlaim-network` bridge network. The browser talks to the Next.js portal, which calls the backend. In the analysis workflow, the backend sends prepared JPEG/PNG bytes to the vision service over HTTP. The backend securely rasterizes supported SVG before inference. The vision service can start without its model, but `/ready` remains unavailable and prediction is disabled until the pinned checkpoint is mounted.
 
 ### Project structure
 
 ```text
-backend/                 FastAPI API, settings, agents and vision HTTP client
-  app/api/               Health routes and API router
+backend/                 FastAPI API, settings, logging and vision HTTP client
+  app/api/               Health, claim processing and portal routes
   app/clients/           Outbound service clients
   tests/                 Backend unit and integration tests
 vision-service/          FastAPI CPU inference service
@@ -77,11 +93,11 @@ vision-service/          FastAPI CPU inference service
   app/inference/         Checkpoint verification and YOLO inference
   models/                Pinned local V6 model weights (not committed)
   tests/                 Vision service tests
-frontend/                Streamlit status page and backend API client
+web/                     Next.js client and agent portals
 contracts/               Existing AXA JSON contracts (read-only in Docker)
 data/                    Existing synthetic claims and optional local datasets
 results/                 Writable output directory
-docker-compose.yml       Three-service local infrastructure
+docker-compose.yml       Local infrastructure and web portals
 ```
 
 ### Service responsibilities
@@ -90,9 +106,9 @@ docker-compose.yml       Three-service local infrastructure
 | --- | --- | --- |
 | `backend` | API health and asynchronous Vision Agent integration | http://localhost:8000 |
 | `vision-service` | CPU image inference and model readiness | http://localhost:8001 |
-| `frontend` | Infrastructure status UI | http://localhost:8501 |
+| `web` | Client and agent portals | http://127.0.0.1:3000 |
 
-The backend exposes `GET /`, `GET /health`, `GET /health/vision`, and Swagger documentation at `/docs`. The vision service exposes `GET /` and `GET /health` as liveness checks, `GET /ready` as model readiness, and `POST /api/v1/predict` for bounded JPEG/PNG input. Empty detections are a successful response. The frontend retrieves status through backend HTTP requests and reports outages without stopping the page.
+The backend exposes `GET /`, `GET /health`, `GET /health/vision`, and Swagger documentation at `/docs`. The vision service exposes `GET /` and `GET /health` as liveness checks, `GET /ready` as model readiness, and `POST /api/v1/predict` for bounded JPEG/PNG input. Empty detections are a successful response.
 
 ### Prerequisites
 
@@ -108,7 +124,7 @@ Compose uses safe defaults and does not require a `.env` file. To customize port
 Copy-Item .env.example .env
 ```
 
-The key settings are `BACKEND_PORT` (8000), `VISION_PORT` (8001), `FRONTEND_PORT` (8501), `VISION_SERVICE_URL` (`http://vision-service:8001`), `BACKEND_URL` (`http://backend:8000`), `MODEL_PATH` (`/app/models/best.pt`), and `VISION_TIMEOUT_SECONDS` (30 seconds). The Vision Service pins the V6 checksum in code. Image bounds, class map, size, confidence threshold, NMS threshold, and inference concurrency are explicit settings in `.env.example`. Leave secrets out of Git. No external API key is needed for vision inference.
+The key settings are `BACKEND_PORT` (8000), `VISION_PORT` (8001), `WEB_PORT` (3000), `VISION_SERVICE_URL` (`http://vision-service:8001`), `BACKEND_URL` (`http://backend:8000`), `MODEL_PATH` (`/app/models/best.pt`), and `VISION_TIMEOUT_SECONDS` (30 seconds). The Vision Service pins the V6 checksum in code. Image bounds, class map, size, confidence threshold, NMS threshold, and inference concurrency are explicit settings in `.env.example`. Leave secrets out of Git. No external API key is needed for vision inference.
 
 Before starting the vision container, place the authorized checkpoint at `vision-service/models/best.pt`. The directory is Git-ignored, excluded from the Docker build context, and mounted read-only into the container. The service does not download or train models. It rejects a checkpoint whose SHA-256 does not match the verified V6 artifact.
 
@@ -136,7 +152,7 @@ Invoke-RestMethod http://localhost:8001/health
 Invoke-RestMethod http://localhost:8001/ready
 ```
 
-Open the API documentation at http://localhost:8000/docs and http://localhost:8001/docs. The Streamlit page is at http://localhost:8501.
+Open the API documentation at http://localhost:8000/docs and http://localhost:8001/docs. The portal is at http://localhost:3000.
 
 Stop containers and the Compose network:
 
@@ -148,7 +164,7 @@ Uploaded documents remain in the named `vericlaim-uploads` volume. Results are w
 
 ### Run services individually
 
-In separate PowerShell terminals, install each service's dependencies and launch Uvicorn or Streamlit:
+In separate PowerShell terminals, install each service's dependencies and launch Uvicorn or Next.js:
 
 ```powershell
 Push-Location backend
@@ -168,10 +184,10 @@ Pop-Location
 ```
 
 ```powershell
-Push-Location frontend
-python -m pip install -r requirements.txt
+Push-Location web
+npm ci
 $env:BACKEND_URL = "http://127.0.0.1:8000"
-python -m streamlit run app.py --server.address=0.0.0.0 --server.port=8501
+npm run dev
 Pop-Location
 ```
 
@@ -216,9 +232,9 @@ python -m pip install -r requirements-dev.txt
 python -m pytest tests
 Pop-Location
 
-Push-Location frontend
-python -m pip install -r requirements-dev.txt
-python -m pytest tests
+Push-Location web
+npm ci
+npm run build
 Pop-Location
 ```
 
@@ -233,10 +249,10 @@ docker compose ps
 ### Troubleshooting
 
 - If Docker reports a pipe or daemon connection error on Windows, start Docker Desktop and confirm the current user can access its engine.
-- If a host port is occupied, set `BACKEND_PORT`, `VISION_PORT`, or `FRONTEND_PORT` in `.env` and restart Compose.
+- If a host port is occupied, set `BACKEND_PORT`, `VISION_PORT`, or `WEB_PORT` in `.env` and restart Compose.
 - If `/health/vision` reports `degraded`, inspect `docker compose logs vision-service`; backend health remains independent.
 - `/health` can remain healthy while `/ready` returns 503 if the model is missing, invalid, or not loaded. Prediction requires the exact pinned V6 checkpoint; model weights are not downloaded by this project.
-- Inspect logs with `docker compose logs --follow backend vision-service frontend`.
+- Inspect logs with `docker compose logs --follow backend vision-service web`.
 
 ### Vision smoke test and performance check
 
