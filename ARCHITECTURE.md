@@ -88,11 +88,11 @@ The client omits JSON Schema's `additionalProperties` keyword from the schema se
 
 CairoSVG 2.9.1 performs rasterization; `libcairo2` is installed in the backend image. The XML is first parsed with `defusedxml` and restricted to SVG root, title/description, rectangle, path, circle, and plain text elements with a small allowlist of presentation attributes. DTDs, entities, scripts, event handlers, resource references, stylesheets, embedded content, foreign namespaces, and unsupported SVG features are rejected before rendering. CairoSVG runs with its unsafe mode disabled. SVG input is capped at 256 KiB, structural depth at 32, elements at 1,000, output dimensions at 1,024 pixels per edge, total output at 1,048,576 pixels, and PNG bytes at 8 MiB.
 
-Rasterization runs in a fresh `multiprocessing` worker created with the `spawn` context on Windows and Linux. The worker receives only sanitized SVG bytes, output dimensions, and a temporary output path; it receives no claim, application settings, or Gemini credentials. It writes the PNG to a temporary file and returns a small status over IPC, avoiding transfer of large image bytes through a pipe. The parent enforces a deadline from before process startup through result collection, terminates a worker that exceeds it, escalates to `kill` if needed, joins it with bounded cleanup waits, and removes the temporary file. The timeout error is `render_timeout`; failures do not produce prepared content or invoke Gemini. Configure `SVG_RENDER_TIMEOUT_SECONDS` (default 5 seconds, allowed range greater than 0 and at most 30 seconds).
+Rasterization runs in a fresh `multiprocessing` worker created with the `spawn` context on Windows and Linux. The worker receives only sanitized SVG bytes, output dimensions, and a temporary output path; it receives no claim, application settings, or Gemini credentials. It writes the PNG to a temporary file and returns a small status over IPC, avoiding transfer of large image bytes through a pipe. The parent enforces a deadline from before process startup through result collection, terminates a worker that exceeds it, escalates to `kill` if needed, joins it with bounded cleanup waits, and removes the temporary file. The timeout error is `render_timeout`; failures do not produce prepared content or invoke Gemini. Configure `SVG_RENDER_TIMEOUT_SECONDS` (default 10 seconds, allowed range greater than 0 and at most 30 seconds).
 
 This process boundary bounds rendering time and prevents a slow renderer from blocking the parent indefinitely after the worker starts. It is not a filesystem, network, or memory sandbox: the child has the service user's permissions. No hard memory limit or concurrent-render limit is implemented. Cleanup can extend return time by up to two short termination grace periods after the deadline. The `spawn` path is selected for both Windows and Linux. Linux Docker execution was verified; Windows execution could not be run in the current environment because its local Python 3.11.7 installation does not have the backend dependencies, including CairoSVG and its native Cairo runtime.
 
-The allowlist covers the official AXA illustrations, not the full SVG standard. Unsupported legitimate SVG features must be rejected or explicitly added to the allowlist with security tests. Rasterization changes representation only; a vehicle illustration is not evidence of real damage. The demonstration claim and all four synthetic claims remain compatible: six SVG references rasterize to PNG and four TXT references remain text. The three unique official SVGs render at 1024×597. On the rebuilt Linux container, the six SVG references took 1.057–1.178 seconds each (1.104 seconds average) including process startup and output collection, compared with the earlier 35–73 ms in-process measurements. Process isolation adds roughly one second per SVG; it remains within the default five-second timeout for these files.
+The allowlist covers the official AXA illustrations, not the full SVG standard. Unsupported legitimate SVG features must be rejected or explicitly added to the allowlist with security tests. Rasterization changes representation only; a vehicle illustration is not evidence of real damage. The demonstration claim and all four synthetic claims remain compatible: six SVG references rasterize to PNG and four TXT references remain text. The three unique official SVGs render at 1024×597. Earlier rebuilt Linux measurements for the six references were 1.057–1.178 seconds each (1.104 seconds average). On the Windows-hosted Docker environment used for Task 11.6, direct measurements were 2.571–3.391 seconds per official SVG. The five-second deadline intermittently expired under the full test suite because it includes spawned-process startup. The configured default is now 10 seconds, still bounded by the 30-second maximum; the worker is still terminated and reaped on timeout.
 
 Configure `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_TIMEOUT_SECONDS`, and `GEMINI_MAX_RETRIES` in the backend environment. `.env` is ignored by Git; keep the key out of source, frontend, and vision-service configuration. The example model is `gemini-3.8-flash`, which Google currently documents as supporting image, PDF, and structured JSON input/output. Select another compatible model by setting `GEMINI_MODEL`.
 
@@ -169,6 +169,188 @@ seconds. This small smoke test does not measure classification accuracy or estab
 authenticity or actual damage. The third observed client-call latency exceeded the nominal
 30-second timeout by about 46 ms; the SDK timeout is not a strict end-to-end wall-clock
 deadline.
+
+## Hybrid document evidence extraction
+
+`backend.app.agents.document_agent.DocumentAgent.extract(prepared_attachment,
+classification)` accepts an already resolved and technically classified attachment plus a
+semantic classification. It routes only successful `REPAIR_ESTIMATE` and `INVOICE` labels.
+The agent produces a `DocumentExtractionResult` containing typed extracted fields,
+field-level source excerpts and optional PDF page numbers, ambiguity and missing-field
+lists, processing status, timings, sanitized errors, and shared `Evidence` items. It does
+not make policy, fraud, consistency, or claim decisions.
+
+The default `hybrid` strategy reads TXT and digital-PDF text locally first. Conservative
+English/French rules extract references, issue dates, explicit totals/currencies and tax
+semantics, supplier/vehicle declarations, and repair operations. Competing or unclear
+values remain ambiguous; currency is never inferred. The Gemini call is skipped when the
+core facts are complete, unambiguous, and source-grounded. Otherwise the agent makes one
+logical fallback through the reusable `GeminiClient`; provider retries remain governed by
+the shared client's bounded retry setting. Deterministic values win on conflict, and the
+conflict is retained as ambiguity. Model output must satisfy the Pydantic DTO, include
+source excerpts, and match the document text or be explicitly marked model-reported for
+image/scanned sources where local text is unavailable. PDF page references are required
+for Gemini facts whenever local extraction identifies page numbers. No model-provided path,
+evidence ID, policy interpretation, or confidence is trusted.
+
+Local PDF parsing uses pypdf with strict parsing, a 20-page cap, bounded xref recovery,
+and a one-million-character extracted-text cap. Encrypted, malformed, over-limit, and
+empty PDFs do not enter Gemini fallback; PDFs with incomplete page text may fall back.
+Prepared attachment size limits also apply. There is no hard CPU wall-clock limit or
+process isolation around pypdf parsing, so an unusually expensive but size-bounded PDF can
+still consume processing time. Scanned PDFs and raster images have no local OCR: in
+deterministic-only mode the agent abstains, while hybrid may send the original prepared
+PDF/image to Gemini. Source excerpts from images are model-reported rather than locally
+verifiable. Evidence confidence values are workflow indicators (1.0 for deterministic
+extraction, 0.7 for Gemini facts verified against extracted text, 0.55 for model-reported
+image facts); they are not calibrated truth probabilities.
+
+The synthetic evaluation corpus is versioned under
+`backend/evaluation/document_agent/v1/`; it has 30 generated documents across the required
+TXT, digital PDF, scanned PDF, PNG, ambiguity, invalid, and unrelated groups. Its
+annotations are separate from the generated files and split into six development and 24
+held-out documents. Rebuild with
+`python backend/scripts/build_document_eval_dataset.py`. Run the free, offline held-out
+baseline with
+`python backend/scripts/evaluate_document_agent.py --strategy deterministic --split heldout`.
+The evaluator writes per-document JSON and CSV plus aggregate field precision/recall/F1,
+exact-field documents, status and ambiguity matches, latency, unexpected fields, and safe
+ambiguity abstentions. Gemini-backed modes require both `--allow-live` and an explicit
+`--max-live-requests`; evaluation sets a 30-second request timeout and disables retries,
+so each approved cap is an upper bound on generation attempts. The standard test suite uses
+mocked provider results.
+
+An initial development evaluation exposed an annotation/scoring defect: four generic total
+amounts (`eval-complex-03`, `eval-digital-pdf-02`, `eval-digital-pdf-06`, and
+`eval-ambiguous-02`) were annotated both as `amount_semantics="unspecified"` and as
+ambiguous. A fifth development document (`eval-complex-01`) had the same annotation
+overlap. Generic totals do not state whether tax is included or excluded, so the extractor
+now leaves semantics null and marks it ambiguous, and the annotations no longer assert a
+value and ambiguity simultaneously. The evaluator rejects overlapping expected,
+ambiguous, and expected-missing states. Pre-correction outputs are preserved under
+`backend/evaluation/document_agent/v1/results/development-pre-semantics-audit*`.
+
+After correction, the 24-document partition labelled `heldout` was rerun offline as
+development data because the split had already been inspected: 69/101 expected field
+values matched (precision 1.00, recall 0.683, F1 0.812), 17 documents had exact fields and
+operations, and 7/7 explicitly annotated operations matched. No unsupported annotated
+scalar fields were emitted. Safe abstention was 67/67 (100%); 21/24 ambiguity expectations
+matched, and unambiguous total accuracy was 13/20 (65%). On the same corrected version's
+15-document subset, 47/70 expected field values matched (precision 1.00, recall 0.671, F1
+0.803), safe abstention was 35/35, ambiguity matches were 12/15, and unambiguous total
+accuracy was 9/14 (64.3%), and 13/15 ambiguity expectations matched. The corpus is small; these development results are not a
+statistically meaningful benchmark.
+
+The Gemini SDK usage metadata is captured by `DocumentAgent` when provided; missing usage
+is left unavailable. The evaluation recorder saves validated Gemini responses for offline
+hybrid replay only when a fingerprint of the exact prompt, model, response schema, text,
+and attachment bytes matches. Replay latency is not live provider latency. Live Gemini
+quality and costs require an explicitly authorized run and are reported separately from
+semantic attachment classification.
+
+### Controlled live extraction evaluation (2026-12-11)
+
+Task 11.5 used the preselected 15-document subset in
+`backend/evaluation/document_agent/v1/results/task115-benchmark-freeze.json`. The
+document/annotation fingerprint was
+`db76ae36d4dbaa166372f0e86914dceac61c918ceffec88ab9e203457d03279c`. Although these IDs
+come from the manifest's `heldout` partition, development outputs and annotations had
+already been inspected; treat this as a development comparison, not an untouched holdout.
+All strategies used the same inputs and scoring. Gemini used a temporary
+`gemini-3.5-flash` override, 30-second timeout, no retries and no model fallback.
+
+| Strategy | Field precision | Recall | F1 | Unambiguous total | Safe abstention | Unsupported scalar fields | Deterministic-only executions / hybrid gate accepts | Gemini live attempts / logical hybrid fallbacks | Request reduction | Estimated Standard cost |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Deterministic | 100% | 67.14% | 80.34% | 9/14 (64.29%) | 35/35 (100%) | 0 | 15 executions / N/A | 0 / 0 | 100% vs Gemini-only | N/A |
+| Gemini-only | 100% | 87.14% | 93.13% | 13/14 (92.86%) | 35/35 (100%) | 0 | N/A / 0 | 15 / 0 | 0% | $0.18285 estimated |
+| Hybrid, offline replay | 100% | 98.57% | 99.28% | 14/14 (100%) | 35/35 (100%) | 0 | N/A / 4 | 0 / 11 | 26.67% | $0.12895 estimated |
+
+Gemini-only returned validated structured content for 14 cases; the fifteenth request,
+`eval-ambiguous-04`, returned a quota exhaustion error. All 15 attempts remain in the
+scored set, and processing stopped on that quota error. Provider usage for successful
+responses totalled 14,631 input, 2,976 output, and 14,902 thinking tokens. At the
+2026-12-11 Standard paid-tier assumption of $1.50 per million input tokens and $9 per
+million output tokens including thinking, equivalent cost is estimated at $0.18285; the
+provider's actual billing is unavailable. Hybrid replay had 11 logical fallbacks and four
+deterministic accepts, reusing only responses whose model, prompt, schema, text and
+attachment fingerprints matched. Its recorded usage totals 12,714 input, 2,061 output, and
+10,148 thinking tokens, for $0.12895 estimated equivalent cost. This corresponds to a
+29.48% estimated extraction-cost reduction on this sample, but only a 26.67% request
+reduction.
+
+The live-hybrid verification subset was fixed before examining results: `eval-simple-04`,
+`eval-digital-pdf-04`, `eval-complex-03`, `eval-scanned-pdf-01`, and `eval-image-01`. The
+offline replay routed the first two to deterministic extraction and the remaining three
+to Gemini. No live-hybrid calls were made because Gemini-only received an explicit quota
+exhaustion response. Live hybrid latency and the two deterministic zero-call claims were
+therefore not verified in an actual hybrid run; replay timings must not be interpreted as
+live end-to-end provider latency.
+
+The four pre-correction unsafe abstentions were generic `amount_semantics` assertions on
+`eval-complex-03`, `eval-digital-pdf-02`, `eval-digital-pdf-06`, and `eval-ambiguous-02`.
+Those generic totals did not identify tax semantics. The deterministic parser emitted
+`unspecified` and evidence described the document as explicitly labeling that value, so it
+could have become unsupported business evidence. The same overlap also existed in
+development annotation `eval-complex-01`. The defect involved deterministic extraction
+and contradictory ground truth: those fields were both expected as `unspecified` and
+marked ambiguous. Precision counts asserted expected values over predicted fields, while
+safe abstention counts nulls over ambiguous-or-missing fields; these use different
+denominators, but the annotation overlap also made the original 100% precision versus
+93.75% abstention comparison internally inconsistent. The corrected extractor leaves
+generic amount semantics null, and the corrected annotations no longer assert a value for
+ambiguous semantics.
+
+**Acceptance targets:** precision PASS for all strategies; recall PASS only for hybrid;
+unambiguous total accuracy PASS only for hybrid; safe abstention PASS for all; zero
+unsupported critical fields PASS in this sample; hybrid F1 versus Gemini-only PASS (hybrid
+is 6.15 percentage points higher); at least 50% fewer requests FAIL (26.67%); latency
+reduction NOT EVALUATED. Live hybrid verification was blocked by quota. These small
+synthetic results do not establish production accuracy. Gemini's operation extraction had
+2/6 matches (precision and recall 33.3%) in Gemini-only, while the hybrid result matched
+6/6; operation quality needs broader review. Actual cost and model quota behavior remain
+provider-account dependent.
+
+After the Gemini-only run, offline replay exposed that the evaluator incorrectly applied
+the live request-cap check to replay mode. The cap condition was narrowed to live mode;
+this does not affect extraction, prompt, gate, annotations, inputs or scoring. The change
+and its reason are recorded separately in the Task 11.5 result artifacts.
+
+### Task 11.6 stabilization and fair re-score
+
+The original live Gemini response set was rescored in two cohorts with identical strategy
+inputs: all 15 cases (including the quota failure), and the 14 cases with validated
+structured responses. Deterministic-only execution, hybrid quality-gate acceptance, actual
+API attempts, cached replay calls, scalar fields, operations, safe abstention, and explicit
+ambiguity detection now use separate metric labels. The complete side-by-side tables and
+per-document outputs are in
+[`backend/evaluation/document_agent/v1/README.md`](backend/evaluation/document_agent/v1/README.md)
+and the `task116-*.json` / `.csv` artifacts. Task 11.5 result files were preserved.
+
+Replay checks each document's input and annotation hashes, then verifies the request
+fingerprint for model, formatted prompt, Pydantic schema, extracted text, attachment MIME
+type and bytes. The frozen Gemini client is unchanged; generation uses JSON MIME type and
+the adapted `DocumentFields` schema, with a 30-second timeout and no retries. All 14
+structured outputs replayed exactly; the quota failure also had a matching request
+fingerprint and remained in the all-15 cohort. No live Gemini requests were made in Task
+11.6. Hybrid remains an offline replay result, not a live latency or deployment benchmark.
+
+The SVG worker code and rendering dependencies match the committed baseline. On the
+Windows-hosted Docker environment, direct official-SVG preparation measured 2.571–3.391
+seconds per file. A diagnostic worker measured only 59–75 ms in CairoSVG rendering and
+write time, with approximately 1.73–2.53 seconds in spawned-process startup/import, IPC,
+and reap. The prior five-second timeout includes that overhead and intermittently expired
+in the full suite. The configured default is now 10 seconds with the existing strict
+30-second maximum. Sanitization, worker termination, bounded cleanup, and lifecycle tests
+remain intact. On Task 11.6's 4-CPU / approximately 9.7-GiB Docker environment, all
+focused SVG and attachment-classification regressions passed at the new default, as did
+the complete backend suite.
+
+Offline integration tests exercised the demonstration estimate and synthetic claims with
+repair-estimate text. The demonstration document still yields evidence for `1850 EUR`; its
+document evidence references the original attachment. `CLM-SYN-003` Form Agent evidence
+retains the claimant-declared `9800 EUR`, independently of the document's `1850 EUR` amount.
+A missing attachment returns no document facts or evidence. These agents do not reconcile
+the values or make coverage/fraud decisions.
 
 ## Deterministic form evidence extraction
 
