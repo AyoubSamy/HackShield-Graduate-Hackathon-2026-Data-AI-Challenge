@@ -4,6 +4,60 @@ VeriClaim est un prototype de tri et d'arbitrage de sinistres d'assurance. Le sy
 
 Ce depot est le kit de depart des equipes. Il contient le sujet, le perimetre recommande, les contrats d'echange, un dossier de demonstration et la grille d'evaluation.
 
+## How to run the platform
+
+Lancer les trois services depuis la racine du dépôt, avec Docker Desktop déjà démarré (Docker Compose v2). Le premier démarrage télécharge les images et installe les dépendances.
+
+```powershell
+docker compose up --build -d
+```
+
+Une fois les conteneurs démarrés :
+
+| Service | Adresse |
+| --- | --- |
+| Espace client | http://127.0.0.1:3000 |
+| File agent | http://127.0.0.1:3000/agent |
+| API backend (Swagger) | http://127.0.0.1:8000/docs |
+| Service vision (Swagger) | http://127.0.0.1:8001/docs |
+
+Vérifier l’état :
+
+```powershell
+docker compose ps
+Invoke-RestMethod http://127.0.0.1:8000/health
+```
+
+Le portail client et la file agent fonctionnent sans clé API. Les dossiers déposés sont enregistrés pour une revue manuelle.
+
+La prédiction d’image demande le poids V6 local, non versionné dans Git. Le placer ici avant le démarrage :
+
+```text
+vision-service/models/best.pt
+```
+
+Sans ce fichier, le service vision répond sur `/health`, mais `/ready` reste indisponible et la prédiction est désactivée. Avec le fichier en place, attendre que tous les contrôles de santé passent :
+
+```powershell
+docker compose up --build -d --wait
+Invoke-RestMethod http://127.0.0.1:8001/ready
+```
+
+Les explications Groq sont facultatives. Pour les activer, copier l’exemple, renseigner `GROQ_API_KEY` dans `.env`, puis recréer le backend :
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build -d backend
+```
+
+Arrêter la plateforme :
+
+```powershell
+docker compose down
+```
+
+`docker compose down -v` supprime aussi le volume des pièces déposées. Pour lancer chaque service sans Docker, suivre [Run services individually](#run-services-individually).
+
 ## Demarrage rapide
 
 1. Lire [BRIEF.md](BRIEF.md), puis choisir un niveau d'ambition.
