@@ -43,6 +43,22 @@ Le pack de cas synthetiques inclut aussi des declarations, polices, clauses de c
 
 ## Infrastructure VeriClaim
 
+### Portails client et agent
+
+L’interface Next.js, TypeScript et Tailwind est disponible sur
+http://127.0.0.1:3000 après `docker compose up --build -d`.
+L’espace client permet de déposer un formulaire et des pièces, puis de
+suivre le dossier avec la référence retournée. L’espace agent
+(`/agent`) affiche la file, permet de télécharger les pièces et d’enregistrer
+une décision motivée. La décision est consultable dans le suivi client.
+
+Le backend réutilise l’ingestion et stocke les dossiers et pièces dans
+`portal.sqlite3` sur le volume d’uploads. Le dépôt passe en revue manuelle.
+Le traitement automatique des dépôts dépend du raccordement des agents
+d’extraction à l’EvidenceStore. Le portail est destiné aux données
+synthétiques sur l’interface locale de la machine et fonctionne sans comptes
+ni clé LLM. Streamlit reste la page de statut de l’infrastructure sur le port 8501.
+
 Cette infrastructure fournit le socle du workflow. Le backend expose aussi
 `POST /claims/contract-reasoning` pour évaluer la couverture du contrat synthétique
 à partir de preuves déjà extraites. Le format des preuves et des citations est
@@ -52,7 +68,9 @@ décrit dans [ARCHITECTURE.md](ARCHITECTURE.md#raisonnement-contractuel).
 
 ```mermaid
 flowchart LR
+    Browser[Browser] -->|HTTP :3000| Web[Next.js client and agent portals]
     Browser[Browser] -->|HTTP :8501| Frontend[Streamlit frontend]
+    Web -->|HTTP backend:8000| Backend[FastAPI backend]
     Frontend -->|HTTP backend:8000| Backend[FastAPI backend]
     Backend -->|HTTP vision-service:8001| Vision[FastAPI vision service]
     Backend -->|read-only| Data[(data and contracts)]
@@ -61,13 +79,13 @@ flowchart LR
     Vision -->|read-only| Models[(vision-service/models)]
 ```
 
-The three containers share the `vericlaim-network` bridge network. The browser talks to the frontend; the frontend calls only the backend; and the backend checks the vision service over HTTP. Model weights are optional, and the vision service starts without them.
+The containers share the `vericlaim-network` bridge network. The Next.js portal and Streamlit call the backend over HTTP. The backend checks the vision service, which can start without model weights.
 
 ### Project structure
 
 ```text
 backend/                 FastAPI API, settings, logging and vision HTTP client
-  app/api/               Health routes and API router
+  app/api/               Health, claim processing and portal routes
   app/clients/           Outbound service clients
   tests/                 Backend unit and integration tests
 vision-service/          FastAPI model availability service
@@ -76,19 +94,21 @@ vision-service/          FastAPI model availability service
   models/                Optional local model weights (not committed)
   tests/                 Vision service tests
 frontend/                Streamlit status page and backend API client
+web/                     Next.js client and agent portals
 contracts/               Existing AXA JSON contracts (read-only in Docker)
 data/                    Existing synthetic claims and optional local datasets
 results/                 Writable output directory
-docker-compose.yml       Three-service local infrastructure
+docker-compose.yml       Local infrastructure and web portals
 ```
 
 ### Service responsibilities
 
 | Service | Responsibility | Host URL |
 | --- | --- | --- |
-| `backend` | API health and vision dependency status | http://localhost:8000 |
+| `backend` | Claim processing, portal data and service health | http://127.0.0.1:8000 |
 | `vision-service` | Health and model file availability | http://localhost:8001 |
 | `frontend` | Infrastructure status UI | http://localhost:8501 |
+| `web` | Claim submission, tracking and agent review | http://127.0.0.1:3000 |
 
 The backend exposes `GET /`, `GET /health`, `GET /health/vision`, and Swagger documentation at `/docs`. The vision service exposes `GET /`, `GET /health`, and `/docs`. The frontend retrieves status through backend HTTP requests and reports outages without stopping the page.
 
@@ -106,7 +126,7 @@ Compose uses safe defaults and does not require a `.env` file. To customize port
 Copy-Item .env.example .env
 ```
 
-The key settings are `BACKEND_PORT` (8000), `VISION_PORT` (8001), `FRONTEND_PORT` (8501), `VISION_SERVICE_URL` (`http://vision-service:8001`), `BACKEND_URL` (`http://backend:8000`), `MODEL_PATH` (`/app/models/best.pt`) and `HTTP_TIMEOUT` (10 seconds). Leave secrets out of Git. No external API keys are required to start the infrastructure.
+The key settings are `BACKEND_PORT` (8000), `VISION_PORT` (8001), `FRONTEND_PORT` (8501), `WEB_PORT` (3000), `VISION_SERVICE_URL` (`http://vision-service:8001`), `BACKEND_URL` (`http://backend:8000`), `MODEL_PATH` (`/app/models/best.pt`) and `HTTP_TIMEOUT` (10 seconds). Leave secrets out of Git. No external API keys are required to start the infrastructure.
 
 ### Start and stop with Docker Compose
 
