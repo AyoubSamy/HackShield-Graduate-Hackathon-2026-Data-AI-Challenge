@@ -196,3 +196,36 @@ extraits pour permettre la vérification. Le champ `llm_status` indique si
 l’appel à Groq était désactivé, a été ignoré, a échoué ou si la réponse a été
 rejetée ou acceptée. Les contrôles déterministes restent disponibles dans
 tous les cas.
+
+## Arbitre aveugle
+
+`POST /claims/arbitration` accepte un seul EvidenceStore enrichi. En plus de
+`claim_id`, `domain` et `evidences`, le dossier d’arbitrage porte
+`contract_reasoning`, `fraud` (score, signaux et leurs références) et
+`consistency` (statut, constats et indicateur de revue). En Python,
+`ArbitrationEvidenceStore.from_steps(evidence, contract, fraud, audit)` assemble
+les résultats des étapes et vérifie l’identifiant du dossier. Un risque
+inconnu se représente par un score de fraude nul au sens JSON (`null`).
+
+L’arbitre travaille à partir de ce seul objet. Il ne charge ni pièces, ni police,
+ni contrat depuis le disque. Le LLM reçoit les observations citées, les extraits
+contractuels déjà sélectionnés et les constats de l’audit, sans chemins des
+pièces. Il propose une décision, une route, une justification et des citations
+dans une sortie structurée.
+
+Le backend vérifie que les références aux preuves existent et que les clauses
+citées font partie des résultats contractuels valides. Le LLM doit respecter
+le routage calculé et citer exactement les références autorisées. Une citation
+ou un routage invalide déclenche une seconde tentative. Si aucune réponse n’est
+acceptée après deux tentatives, la route est `human_review`. Sans clé LLM,
+la proposition déterministe permet d’exécuter également la démonstration locale.
+Une citation invalide reçue d’un agent en amont déclenche une revue humaine
+directe. Les contraintes d’éligibilité et de routage sont évaluées en Python.
+
+La réponse expose notamment `decision`, `route`, `fraud_score`,
+`fraud_signals`, `eligible_amount_eur`, `citations`, `confidence` et
+`needs_human_review`. Pour une route automatique, `confidence` est la plus
+faible confiance des preuves citées. La valeur zéro accompagne une
+abstention. Le seuil de confiance des preuves pour une route automatique
+est fixé à 0,65 dans le prototype. `llm_status` indique le résultat de l’appel
+au modèle.
