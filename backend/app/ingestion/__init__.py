@@ -1,1 +1,1 @@
-"""Local dataset ingestion helpers."""
+"""Claim loading, normalization, attachment preparation, and classification."""
