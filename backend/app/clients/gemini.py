@@ -85,7 +85,7 @@ class GeminiClient:
 
         config = types.GenerateContentConfig(
             response_mime_type="application/json",
-            response_schema=response_model,
+            response_schema=_gemini_response_schema(response_model),
         )
         response = self._generate_with_retry(contents, config)
         self._check_response_status(response)
@@ -205,3 +205,25 @@ def _enum_name(value: Any) -> str:
     if value is None:
         return ""
     return str(getattr(value, "name", value)).rsplit(".", 1)[-1].upper()
+
+
+def _gemini_response_schema(response_model: type[BaseModel]) -> dict[str, Any]:
+    """Build a Gemini-compatible schema while retaining Pydantic validation.
+
+    Gemini's response schema does not accept JSON Schema's
+    ``additionalProperties`` keyword. Runtime ``model_validate`` below still
+    enforces the caller model's extra-field policy on the returned JSON.
+    """
+
+    def omit_unsupported(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                key: omit_unsupported(item)
+                for key, item in value.items()
+                if key != "additionalProperties"
+            }
+        if isinstance(value, list):
+            return [omit_unsupported(item) for item in value]
+        return value
+
+    return omit_unsupported(response_model.model_json_schema())

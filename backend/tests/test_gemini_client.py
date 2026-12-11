@@ -1,16 +1,18 @@
+from copy import deepcopy
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 from google.genai import errors
-from pydantic import BaseModel, Field, SecretStr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
 from app.clients.gemini import (
     MAX_REQUEST_ATTACHMENT_BYTES,
     GeminiAttachment,
     GeminiClient,
     GeminiClientError,
+    _gemini_response_schema,
 )
 from app.core.config import Settings
 
@@ -18,6 +20,25 @@ from app.core.config import Settings
 class SampleResult(BaseModel):
     label: str = Field(pattern=r"^[a-z]+$")
     count: int
+
+
+class StrictSampleResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str
+
+
+class StrictNestedItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str
+
+
+class StrictNestedResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    item: StrictNestedItem
+    items: list[StrictNestedItem]
 
 
 class StubAPIError(errors.APIError):
@@ -152,7 +173,57 @@ def test_text_only_request_uses_configured_model_and_caller_schema() -> None:
     assert call["model"] == "gemini-test-model"
     assert call["contents"] == ["Extract a count"]
     assert call["config"].response_mime_type == "application/json"
-    assert call["config"].response_schema is SampleResult
+    assert call["config"].response_schema is not SampleResult
+
+
+def test_gemini_schema_omits_unsupported_additional_properties_but_pydantic_stays_strict() -> None:
+    client, sdk = _client(_response('{"label":"ok","unexpected":true}'))
+
+    with pytest.raises(GeminiClientError) as error:
+        client.generate_structured("Return a strict result", StrictSampleResult)
+
+    assert error.value.code == "invalid_output"
+    schema = sdk.models.calls[0]["config"].response_schema
+
+    def contains_additional_properties(value: Any) -> bool:
+        if isinstance(value, dict):
+            return any(
+                key in {"additionalProperties", "additional_properties"}
+                or contains_additional_properties(item)
+                for key, item in value.items()
+            )
+        if isinstance(value, list):
+            return any(contains_additional_properties(item) for item in value)
+        return False
+
+    assert isinstance(schema, dict)
+    assert not contains_additional_properties(schema)
+
+
+def test_nested_schema_adaptation_is_recursive_non_mutating_and_keeps_nested_validation() -> None:
+    original_schema = StrictNestedResult.model_json_schema()
+    original_schema_snapshot = deepcopy(original_schema)
+    adapted_schema = _gemini_response_schema(StrictNestedResult)
+
+    def contains_additional_properties(value: Any) -> bool:
+        if isinstance(value, dict):
+            return any(
+                key in {"additionalProperties", "additional_properties"}
+                or contains_additional_properties(item)
+                for key, item in value.items()
+            )
+        if isinstance(value, list):
+            return any(contains_additional_properties(item) for item in value)
+        return False
+
+    assert original_schema == original_schema_snapshot
+    assert contains_additional_properties(original_schema)
+    assert not contains_additional_properties(adapted_schema)
+
+    client, _sdk = _client(_response('{"item":{"label":"ok","extra":1},"items":[]}'))
+    with pytest.raises(GeminiClientError) as error:
+        client.generate_structured("Return a nested strict result", StrictNestedResult)
+    assert error.value.code == "invalid_output"
 
 
 def test_optional_text_and_all_supported_binary_mime_types_are_forwarded() -> None:
