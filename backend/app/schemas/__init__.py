@@ -10,3 +10,6 @@ __all__ = [
     "SemanticClassification",
     "SourceType",
 ]
+from app.schemas.vision import VisionDamageClass, VisionDetection, VisionPrediction
+
+__all__ = ["VisionDamageClass", "VisionDetection", "VisionPrediction"]
