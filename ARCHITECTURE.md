@@ -75,3 +75,25 @@ result = ingest_claim(
 ## Evidence item contract
 
 `backend.app.schemas.evidence.Evidence` represents one factual statement from one source. Extraction agents will create these items with an official source type, preserve a source reference for traceability, and use `attributes` for structured JSON facts. `confidence` describes confidence in extracting or observing that statement; it does not represent honesty, fraud, coverage, or decision correctness. An Evidence item is not the complete EvidenceStore: collection, fraud, and consistency results remain separate contracts and are not modeled here.
+
+## Gemini multimodal client
+
+The reusable `backend.app.clients.gemini.GeminiClient` accepts a prompt, optional decoded text, and prepared JPEG, PNG, or PDF bytes. It uses the caller's Pydantic response model for JSON output and validates the returned JSON before returning. This checks response shape only; extraction agents remain responsible for factual and domain validation. SVG is not supported by this client. Binary attachments are limited to 20 MiB combined per request.
+
+Configure `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_TIMEOUT_SECONDS`, and `GEMINI_MAX_RETRIES` in the backend environment. `.env` is ignored by Git; keep the key out of source, frontend, and vision-service configuration. The example model is `gemini-3.8-flash`, which Google currently documents as supporting image, PDF, and structured JSON input/output. Select another compatible model by setting `GEMINI_MODEL`.
+
+```python
+from app.clients.gemini import GeminiAttachment, GeminiClient
+
+client = GeminiClient()
+try:
+    result = client.generate_structured(
+        "Describe the supplied image as JSON.",
+        ResponseModel,  # caller-defined Pydantic model
+        attachments=[GeminiAttachment(image_bytes, "image/jpeg")],
+    )
+finally:
+    client.close()
+```
+
+The request timeout is configured in seconds (30 by default, at most 120). The client disables SDK-level retries and makes at most one application retry after a short 0.25 second delay, only for transient failures. Client errors expose stable codes without provider response text or credentials. Live smoke tests are deliberately separate from the default test suite: set an authorized key, send only synthetic content, and call the client once; no live request is made automatically.
