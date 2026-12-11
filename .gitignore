@@ -27,6 +27,7 @@ data/vehide/*.json
 uploads/
 results/*
 !results/.gitkeep
+!results/example-decision.json
 *.log
 .cache/
 .streamlit/secrets.toml

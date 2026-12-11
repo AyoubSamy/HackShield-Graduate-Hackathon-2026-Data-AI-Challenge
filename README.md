@@ -57,7 +57,7 @@ Le backend réutilise l’ingestion et stocke les dossiers et pièces dans
 Le traitement automatique des dépôts dépend du raccordement des agents
 d’extraction à l’EvidenceStore. Le portail est destiné aux données
 synthétiques sur l’interface locale de la machine et fonctionne sans comptes
-ni clé LLM. Streamlit reste la page de statut de l’infrastructure sur le port 8501.
+ni clé LLM.
 
 Cette infrastructure fournit le socle du workflow. Le backend expose aussi
 `POST /claims/contract-reasoning` pour évaluer la couverture du contrat synthétique
@@ -69,9 +69,7 @@ décrit dans [ARCHITECTURE.md](ARCHITECTURE.md#raisonnement-contractuel).
 ```mermaid
 flowchart LR
     Browser[Browser] -->|HTTP :3000| Web[Next.js client and agent portals]
-    Browser[Browser] -->|HTTP :8501| Frontend[Streamlit frontend]
     Web -->|HTTP backend:8000| Backend[FastAPI backend]
-    Frontend -->|HTTP backend:8000| Backend[FastAPI backend]
     Backend -->|HTTP vision-service:8001| Vision[FastAPI vision service]
     Backend -->|read-only| Data[(data and contracts)]
     Backend -->|read/write| Results[(results)]
@@ -79,7 +77,7 @@ flowchart LR
     Vision -->|read-only| Models[(vision-service/models)]
 ```
 
-The containers share the `vericlaim-network` bridge network. The Next.js portal and Streamlit call the backend over HTTP. The backend checks the vision service, which can start without model weights.
+The containers share the `vericlaim-network` bridge network. The Next.js portal calls the backend over HTTP. The backend checks the vision service, which can start without model weights.
 
 ### Project structure
 
@@ -93,7 +91,6 @@ vision-service/          FastAPI model availability service
   app/inference/         Future inference integration
   models/                Optional local model weights (not committed)
   tests/                 Vision service tests
-frontend/                Streamlit status page and backend API client
 web/                     Next.js client and agent portals
 contracts/               Existing AXA JSON contracts (read-only in Docker)
 data/                    Existing synthetic claims and optional local datasets
@@ -107,10 +104,9 @@ docker-compose.yml       Local infrastructure and web portals
 | --- | --- | --- |
 | `backend` | Claim processing, portal data and service health | http://127.0.0.1:8000 |
 | `vision-service` | Health and model file availability | http://localhost:8001 |
-| `frontend` | Infrastructure status UI | http://localhost:8501 |
 | `web` | Claim submission, tracking and agent review | http://127.0.0.1:3000 |
 
-The backend exposes `GET /`, `GET /health`, `GET /health/vision`, and Swagger documentation at `/docs`. The vision service exposes `GET /`, `GET /health`, and `/docs`. The frontend retrieves status through backend HTTP requests and reports outages without stopping the page.
+The backend exposes `GET /`, `GET /health`, `GET /health/vision`, and Swagger documentation at `/docs`. The vision service exposes `GET /`, `GET /health`, and `/docs`.
 
 ### Prerequisites
 
@@ -126,7 +122,7 @@ Compose uses safe defaults and does not require a `.env` file. To customize port
 Copy-Item .env.example .env
 ```
 
-The key settings are `BACKEND_PORT` (8000), `VISION_PORT` (8001), `FRONTEND_PORT` (8501), `WEB_PORT` (3000), `VISION_SERVICE_URL` (`http://vision-service:8001`), `BACKEND_URL` (`http://backend:8000`), `MODEL_PATH` (`/app/models/best.pt`) and `HTTP_TIMEOUT` (10 seconds). Leave secrets out of Git. No external API keys are required to start the infrastructure.
+The key settings are `BACKEND_PORT` (8000), `VISION_PORT` (8001), `WEB_PORT` (3000), `VISION_SERVICE_URL` (`http://vision-service:8001`), `BACKEND_URL` (`http://backend:8000`), `MODEL_PATH` (`/app/models/best.pt`) and `HTTP_TIMEOUT` (10 seconds). Leave secrets out of Git. No external API keys are required to start the infrastructure.
 
 ### Start and stop with Docker Compose
 
@@ -151,7 +147,7 @@ Invoke-RestMethod http://localhost:8000/health/vision
 Invoke-RestMethod http://localhost:8001/health
 ```
 
-Open the API documentation at http://localhost:8000/docs and http://localhost:8001/docs. The Streamlit page is at http://localhost:8501.
+Open the API documentation at http://localhost:8000/docs and http://localhost:8001/docs. The portal is at http://localhost:3000.
 
 Stop containers and the Compose network:
 
@@ -163,7 +159,7 @@ Uploaded documents remain in the named `vericlaim-uploads` volume. Results are w
 
 ### Run services individually
 
-In separate PowerShell terminals, install each service's dependencies and launch Uvicorn or Streamlit:
+In separate PowerShell terminals, install each service's dependencies and launch Uvicorn or Next.js:
 
 ```powershell
 Push-Location backend
@@ -181,10 +177,10 @@ Pop-Location
 ```
 
 ```powershell
-Push-Location frontend
-python -m pip install -r requirements.txt
+Push-Location web
+npm ci
 $env:BACKEND_URL = "http://127.0.0.1:8000"
-python -m streamlit run app.py --server.address=0.0.0.0 --server.port=8501
+npm run dev
 Pop-Location
 ```
 
@@ -203,9 +199,9 @@ python -m pip install -r requirements-dev.txt
 python -m pytest tests
 Pop-Location
 
-Push-Location frontend
-python -m pip install -r requirements-dev.txt
-python -m pytest tests
+Push-Location web
+npm ci
+npm run build
 Pop-Location
 ```
 
@@ -220,10 +216,10 @@ docker compose ps
 ### Troubleshooting
 
 - If Docker reports a pipe or daemon connection error on Windows, start Docker Desktop and confirm the current user can access its engine.
-- If a host port is occupied, set `BACKEND_PORT`, `VISION_PORT`, or `FRONTEND_PORT` in `.env` and restart Compose.
+- If a host port is occupied, set `BACKEND_PORT`, `VISION_PORT`, or `WEB_PORT` in `.env` and restart Compose.
 - If `/health/vision` reports `degraded`, inspect `docker compose logs vision-service`; backend health remains independent.
 - `model_available: false` is expected until `vision-service/models/best.pt` is supplied locally. Model weights are not downloaded by this project.
-- Inspect logs with `docker compose logs --follow backend vision-service frontend`.
+- Inspect logs with `docker compose logs --follow backend vision-service web`.
 
 
 

@@ -79,28 +79,6 @@ services:
       retries: 3
       start_period: 15s
 
-  frontend:
-    build:
-      context: ./frontend
-    environment:
-      BACKEND_URL: ${BACKEND_URL:-http://backend:8000}
-      HTTP_TIMEOUT: ${HTTP_TIMEOUT:-10}
-    ports:
-      - "${FRONTEND_PORT:-8501}:8501"
-    networks:
-      - vericlaim-network
-    restart: unless-stopped
-    healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
-
 networks:
   vericlaim-network:
     name: vericlaim-network
