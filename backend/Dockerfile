@@ -9,6 +9,10 @@ WORKDIR /app
 RUN addgroup --system app && adduser --system --ingroup app app
 RUN mkdir -p /app/results /app/uploads && chown -R app:app /app/results /app/uploads
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libcairo2 \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
