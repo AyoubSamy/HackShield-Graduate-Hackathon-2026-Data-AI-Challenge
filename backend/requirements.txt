@@ -7,4 +7,5 @@ jsonschema==4.26.0
 pydantic==2.14.4
 pydantic-settings==2.8.1
 pypdf==7.3.1
+python-multipart==0.0.34
 uvicorn[standard]==0.34.0

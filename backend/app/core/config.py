@@ -27,6 +27,7 @@ class Settings(BaseSettings):
 
     data_dir: Path = _PROJECT_ROOT / "data"
     contracts_dir: Path = _PROJECT_ROOT / "contracts"
+    upload_dir: Path | None = None
     groq_api_key: SecretStr = SecretStr("")
     groq_model: str = "openai/gpt-oss-20b"
 
