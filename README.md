@@ -43,7 +43,7 @@ Le pack de cas synthetiques inclut aussi des declarations, polices, clauses de c
 
 ## Infrastructure VeriClaim
 
-Cette infrastructure fournit le socle executable des futurs workflows. Elle ne traite pas encore de sinistres et ne réalise aucune inférence.
+Cette infrastructure integre l'inference locale des dommages sur image avec le checkpoint VeriClaim V6. Les agents produisent des preuves d'extraction, mais aucune decision de couverture ou de fraude n'est prise.
 
 ### Architecture
 
@@ -51,26 +51,26 @@ Cette infrastructure fournit le socle executable des futurs workflows. Elle ne t
 flowchart LR
     Browser[Browser] -->|HTTP :8501| Frontend[Streamlit frontend]
     Frontend -->|HTTP backend:8000| Backend[FastAPI backend]
-    Backend -->|HTTP vision-service:8001| Vision[FastAPI vision service]
+    Backend -->|HTTP image prediction| Vision[FastAPI CPU vision service]
     Backend -->|read-only| Data[(data and contracts)]
     Backend -->|read/write| Results[(results)]
     Backend -->|read/write| Uploads[(named uploads volume)]
     Vision -->|read-only| Models[(vision-service/models)]
 ```
 
-The three containers share the `vericlaim-network` bridge network. The browser talks to the frontend; the frontend calls only the backend; and the backend checks the vision service over HTTP. Model weights are optional, and the vision service starts without them.
+The three containers share the `vericlaim-network` bridge network. The browser talks to the frontend; the frontend calls only the backend; and the backend sends prepared JPEG/PNG bytes to the vision service over HTTP. The backend securely rasterizes supported SVG before inference. The vision service can start without its model, but `/ready` remains unavailable and prediction is disabled until the pinned checkpoint is mounted.
 
 ### Project structure
 
 ```text
-backend/                 FastAPI API, settings, logging and vision HTTP client
+backend/                 FastAPI API, settings, agents and vision HTTP client
   app/api/               Health routes and API router
   app/clients/           Outbound service clients
   tests/                 Backend unit and integration tests
-vision-service/          FastAPI model availability service
-  app/api/               Health routes
-  app/inference/         Future inference integration
-  models/                Optional local model weights (not committed)
+vision-service/          FastAPI CPU inference service
+  app/api/               Liveness, readiness and prediction routes
+  app/inference/         Checkpoint verification and YOLO inference
+  models/                Pinned local V6 model weights (not committed)
   tests/                 Vision service tests
 frontend/                Streamlit status page and backend API client
 contracts/               Existing AXA JSON contracts (read-only in Docker)
@@ -83,11 +83,11 @@ docker-compose.yml       Three-service local infrastructure
 
 | Service | Responsibility | Host URL |
 | --- | --- | --- |
-| `backend` | API health and vision dependency status | http://localhost:8000 |
-| `vision-service` | Health and model file availability | http://localhost:8001 |
+| `backend` | API health and asynchronous Vision Agent integration | http://localhost:8000 |
+| `vision-service` | CPU image inference and model readiness | http://localhost:8001 |
 | `frontend` | Infrastructure status UI | http://localhost:8501 |
 
-The backend exposes `GET /`, `GET /health`, `GET /health/vision`, and Swagger documentation at `/docs`. The vision service exposes `GET /`, `GET /health`, and `/docs`. The frontend retrieves status through backend HTTP requests and reports outages without stopping the page.
+The backend exposes `GET /`, `GET /health`, `GET /health/vision`, and Swagger documentation at `/docs`. The vision service exposes `GET /` and `GET /health` as liveness checks, `GET /ready` as model readiness, and `POST /api/v1/predict` for bounded JPEG/PNG input. Empty detections are a successful response. The frontend retrieves status through backend HTTP requests and reports outages without stopping the page.
 
 ### Prerequisites
 
@@ -103,7 +103,9 @@ Compose uses safe defaults and does not require a `.env` file. To customize port
 Copy-Item .env.example .env
 ```
 
-The key settings are `BACKEND_PORT` (8000), `VISION_PORT` (8001), `FRONTEND_PORT` (8501), `VISION_SERVICE_URL` (`http://vision-service:8001`), `BACKEND_URL` (`http://backend:8000`), `MODEL_PATH` (`/app/models/best.pt`) and `HTTP_TIMEOUT` (10 seconds). Leave secrets out of Git. No external API keys are required to start the infrastructure.
+The key settings are `BACKEND_PORT` (8000), `VISION_PORT` (8001), `FRONTEND_PORT` (8501), `VISION_SERVICE_URL` (`http://vision-service:8001`), `BACKEND_URL` (`http://backend:8000`), `MODEL_PATH` (`/app/models/best.pt`), and `VISION_TIMEOUT_SECONDS` (30 seconds). The Vision Service pins the V6 checksum in code. Image bounds, class map, size, confidence threshold, NMS threshold, and inference concurrency are explicit settings in `.env.example`. Leave secrets out of Git. No external API key is needed for vision inference.
+
+Before starting the vision container, place the authorized checkpoint at `vision-service/models/best.pt`. The directory is Git-ignored, excluded from the Docker build context, and mounted read-only into the container. The service does not download or train models. It rejects a checkpoint whose SHA-256 does not match the verified V6 artifact.
 
 ### Start and stop with Docker Compose
 
@@ -126,6 +128,7 @@ Use the host URLs listed above. Check health in PowerShell:
 Invoke-RestMethod http://localhost:8000/health
 Invoke-RestMethod http://localhost:8000/health/vision
 Invoke-RestMethod http://localhost:8001/health
+Invoke-RestMethod http://localhost:8001/ready
 ```
 
 Open the API documentation at http://localhost:8000/docs and http://localhost:8001/docs. The Streamlit page is at http://localhost:8501.
@@ -152,7 +155,9 @@ Pop-Location
 
 ```powershell
 Push-Location vision-service
+python -m pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cpu
 python -m pip install -r requirements.txt
+$env:MODEL_PATH = (Resolve-Path .\models\best.pt).Path
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8001
 Pop-Location
 ```
@@ -199,8 +204,19 @@ docker compose ps
 - If Docker reports a pipe or daemon connection error on Windows, start Docker Desktop and confirm the current user can access its engine.
 - If a host port is occupied, set `BACKEND_PORT`, `VISION_PORT`, or `FRONTEND_PORT` in `.env` and restart Compose.
 - If `/health/vision` reports `degraded`, inspect `docker compose logs vision-service`; backend health remains independent.
-- `model_available: false` is expected until `vision-service/models/best.pt` is supplied locally. Model weights are not downloaded by this project.
+- `/health` can remain healthy while `/ready` returns 503 if the model is missing, invalid, or not loaded. Prediction requires the exact pinned V6 checkpoint; model weights are not downloaded by this project.
 - Inspect logs with `docker compose logs --follow backend vision-service frontend`.
+
+### Vision smoke test and performance check
+
+With the backend and vision containers ready, run the local smoke benchmark from the backend container. It performs two warmups followed by ten sequential requests over the three official synthetic SVG illustrations. It reports mean, median, and maximum model inference, HTTP request, and total agent latency, plus observed detections. Check resident memory with `docker stats`.
+
+```powershell
+docker compose cp backend/scripts/benchmark_vision_agent.py backend:/tmp/benchmark_vision_agent.py
+docker compose exec backend python /tmp/benchmark_vision_agent.py
+```
+
+These illustrations verify operational wiring only; they are not real vehicle photographs and do not support an accuracy claim. V6 validation and test-set metrics are documented in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 
 

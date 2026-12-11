@@ -375,3 +375,59 @@ Verification on 2026-12-11 ingested the demonstration claim and all four synthet
 successfully and produced 8, 6, 6, 6, and 6 evidence items respectively. Extraction-only
 latencies measured 0.323, 0.190, 0.101, 0.259, and 0.101 ms. The full backend suite passed
 426 tests (one pre-existing Starlette deprecation warning) against a 416-test baseline.
+
+## V6 CPU vision inference
+
+`vision-service` loads the verified V6 checkpoint once during application startup. The
+checkpoint is selected from the supplied V6 evidence package, is 19,166,170 bytes, and has
+SHA-256 `42561b892842367a40c9d3644b5153694070c800287a6ae2ab815e8623bb6af1`. Its Ultralytics
+8.4.233 `DetectionModel` is YOLO11s detection with the seven ordered labels
+`paint_scratch`, `dent`, `tear`, `missing_part`, `broken_light`, `puncture`, and
+`broken_glass`; startup rejects a checksum, task, or label-map mismatch. The model file is
+locally placed at `vision-service/models/best.pt`, ignored by Git and excluded from the
+image build context. Compose mounts it read-only. The service never downloads weights.
+
+The Vision Service uses Python 3.11, CPU-only PyTorch 2.11.0 and torchvision 0.26.0, and
+Ultralytics 8.4.233. Its explicit runtime profile is CPU, image size 640, confidence
+threshold 0.20, NMS IoU 0.50, at most 100 detections, a 12 MiB upload, at most 16 million
+image pixels, one simultaneous inference, and four PyTorch CPU threads. JPEG and PNG are
+the accepted wire formats. The endpoint verifies the decoded format and dimensions before
+inference. `/health` is a liveness check; `/ready` reports model readiness and load time;
+`POST /api/v1/predict` returns validated detections. A valid image with no detections is a
+successful empty result. Inference errors are returned with stable codes and sanitized
+messages.
+
+`VisionAgent.analyze` accepts an already resolved and technically classified
+`PreparedAttachment`. A supplied semantic classification must be successful, refer to the
+same source, and select `VEHICLE_PHOTO`; omitting classification is an explicit caller
+selection. It uses the existing attachment preparation function, including its SVG
+sanitization and isolated rasterizer, and sends only prepared JPEG/PNG bytes to the local
+Vision Service. The original source reference is kept on each image `Evidence` item. Stable
+IDs derive from the source reference and deterministic detection order. Bounding boxes are
+`xyxy` pixel coordinates in the prepared image frame; for SVG they refer to the rasterized
+PNG, not SVG coordinates. Evidence says the model detected a *possible* damage class. The
+stored confidence is the detector score, not a calibrated damage probability or a measure
+of authenticity, severity, coverage, fraud, or decision correctness. Empty detections
+produce successful processing with no evidence.
+
+The supplied package's selected Stage A checkpoint was trained and validated at image size
+640, confidence threshold 0.20, with Ultralytics 8.4.233 and PyTorch 2.11.0. Its held-out
+test metrics are mAP 26.32%, mAP50 44.01%, average recall 49.55%, and at confidence 0.20,
+precision 48.62%, recall 36.72%, and F1 41.84%. The package reports a 30-image CPU sample
+mean of 148.7 ms and p95 of 161.2 ms, with sampled RSS about 851 MiB. These are supplied
+training-package measurements, not service-level results. The exported training arguments
+do not record an explicit NMS IoU value. In Ultralytics 8.4.233, `DEFAULT_CFG.iou` is
+`None`, while the prediction NMS function uses `PREDICT_IOU=0.50`; the service sets 0.50
+explicitly to follow that runtime default. An exact match to the held-out metric evaluation
+cannot be confirmed because the export does not preserve its effective NMS IoU. Runtime
+measurements and the smoke test on the official synthetic illustrations are recorded after
+the Task 12 container validation.
+
+The checkpoint metadata identifies Ultralytics AGPL-3.0. The repository's VehiDE guide
+lists the dataset as Apache-2.0, but the V6 export does not contain complete source-data
+provenance or a license notice. Verify redistribution and deployment rights for the exact
+weights and training data before distributing the checkpoint or a model-containing image.
+This repository does not include or redistribute the checkpoint. The synthetic SVGs are
+illustrations, so their smoke-test detections cannot be interpreted as real damage
+performance. No real vehicle photographs are available in the repository for an
+end-to-end photo test.
