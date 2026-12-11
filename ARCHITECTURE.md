@@ -71,3 +71,57 @@ result = ingest_claim(
     allowed_root=Path("data").resolve(),  # trusted application configuration
 )
 ```
+
+## Raisonnement contractuel
+
+`POST /claims/contract-reasoning` traite la partie contractuelle d’un dossier auto. Le corps
+contient `claim_id`, `domain` et `evidences` au format EvidenceStore. Le même service est
+appelable avec `ContractReasoner.from_dataset(...).reason(...)`. Les preuves sont attendues
+après extraction, avant le calcul de `fraud` et `consistency`.
+
+| Source | Attributs utilisés |
+| --- | --- |
+| `form` | `policy_id`, `incident_type`, `incident_date`, `incident_description`, `damage_side`, `collision_reported` |
+| `pdf` | `amount_eur` du devis et `estimate_date` |
+| `image` | `damage_side` observé si un dommage a été identifié |
+
+Les dates sont au format ISO. Les montants sont numériques en euros. Les zones acceptées
+sont `front`, `rear`, `left`, `right` et `lateral`. Une zone latérale déclarée est compatible
+avec un dommage observé à gauche ou à droite. Le type `mechanical_failure` avec
+`collision_reported: false` permet d’appliquer l’exclusion synthétique. Les montants
+déclarés dans le formulaire et les montants extraits du devis conservent leur provenance.
+Si la date et le montant du devis sont extraits dans des observations séparées, leur
+`source_ref` doit désigner le même fichier avant l’ancre `#`.
+
+Le contrat Markdown est découpé par clause. La recherche combine le classement lexical
+BM25 et la similarité cosinus de vecteurs de concepts bilingues du domaine automobile.
+Un reclassement tient compte des titres de clauses. Ces vecteurs locaux s’appuient sur
+un vocabulaire limité au corpus synthétique. Le calcul contractuel fonctionne sans clé API.
+
+Les règles métier du prototype associent chaque condition de couverture à un
+identifiant de clause synthétique. Le Markdown fournit le texte indexé et cité.
+Le raisonneur vérifie que la recherche a retrouvé la clause attendue et que les
+identifiants des preuves utilisées existent dans le dossier. Une citation requise
+introuvable entraîne une abstention avec le motif `citation_invalid`. Le code
+évalue les dates, la garantie, la cohérence du dommage et la franchise à partir
+de la police et des attributs extraits.
+
+Le résultat contractuel fournit une couverture proposée, le motif, les citations et le
+montant éligible lorsqu’il est calculable. Le montant est sérialisé en chaîne décimale
+pour conserver la précision. La police synthétique et le contrat sont chargés depuis
+`DATA_DIR/synthetic-dataset`. Le score de fraude, l’audit et la décision finale sont
+produits par les étapes suivantes du workflow.
+
+### Explication avec Groq
+
+Renseigner `GROQ_API_KEY` dans le fichier `.env` à la racine et lancer ou relancer
+le backend. Avec Docker Compose, utiliser `docker compose up -d --build backend`.
+Le modèle configuré par défaut est `openai/gpt-oss-20b`.
+
+Pour un résultat accompagné de citations, le backend transmet à Groq la conclusion
+calculée, les clauses citées et les observations synthétiques associées. Groq rédige
+une explication et restitue ses références en JSON structuré. Le backend accepte
+cette explication si ses références correspondent à celles du résultat local.
+Le statut de couverture et le montant restent calculés en Python. La réponse expose
+`explanation_source`, qui vaut `groq` si la génération a été acceptée et `local`
+si la clé est vide, si le service échoue ou si la validation rejette la génération.

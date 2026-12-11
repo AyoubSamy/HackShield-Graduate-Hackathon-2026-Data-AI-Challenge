@@ -8,6 +8,8 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       VISION_SERVICE_URL: ${VISION_SERVICE_URL:-http://vision-service:8001}
       HTTP_TIMEOUT: ${HTTP_TIMEOUT:-10}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
       DATA_DIR: ${DATA_DIR:-/app/data}
       CONTRACTS_DIR: ${CONTRACTS_DIR:-/app/contracts}
       RESULTS_DIR: ${RESULTS_DIR:-/app/results}

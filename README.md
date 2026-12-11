@@ -43,7 +43,10 @@ Le pack de cas synthetiques inclut aussi des declarations, polices, clauses de c
 
 ## Infrastructure VeriClaim
 
-Cette infrastructure fournit le socle executable des futurs workflows. Elle ne traite pas encore de sinistres et ne réalise aucune inférence.
+Cette infrastructure fournit le socle du workflow. Le backend expose aussi
+`POST /claims/contract-reasoning` pour évaluer la couverture du contrat synthétique
+à partir de preuves déjà extraites. Le format des preuves et des citations est
+décrit dans [ARCHITECTURE.md](ARCHITECTURE.md#raisonnement-contractuel).
 
 ### Architecture
 
