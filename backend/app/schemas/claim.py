@@ -31,7 +31,7 @@ class Claim(BaseModel):
 
     claim_id: str = Field(min_length=1)
     policy_id: str = Field(min_length=1)
-    domain: Literal["auto"]
+    domain: Literal["auto"] = "auto"
     declared_at: datetime | None = None
     reported_by: str | None = None
     incident: Incident
