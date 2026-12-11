@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     gemini_model: str | None = None
     gemini_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
     gemini_max_retries: int = Field(default=1, ge=0, le=1)
-    svg_render_timeout_seconds: float = Field(default=5.0, gt=0, le=30, allow_inf_nan=False)
+    svg_render_timeout_seconds: float = Field(default=10.0, gt=0, le=30, allow_inf_nan=False)
 
 
 @lru_cache
