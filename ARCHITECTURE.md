@@ -159,3 +159,13 @@ For an optional live smoke request, configure an authorized `GEMINI_API_KEY` and
 model with `GeminiClient.generate_structured`. Keep live requests outside the default test
 suite; do not use real customer data or print credentials. Automated tests use mocked
 Gemini responses.
+
+On 2026-12-11, a separately approved three-request smoke test sent the three official
+synthetic SVG illustrations through ingestion, isolated rasterization, this agent, and
+`GeminiClient` using `gemini-3.5-flash` with retries disabled. All three returned
+`VEHICLE_PHOTO` with model-reported confidence `0.95`. Rasterization took 1.049–1.166
+seconds, GeminiClient calls 15.583–30.046 seconds, and full classification 16.685–31.095
+seconds. This small smoke test does not measure classification accuracy or establish image
+authenticity or actual damage. The third observed client-call latency exceeded the nominal
+30-second timeout by about 46 ms; the SDK timeout is not a strict end-to-end wall-clock
+deadline.
