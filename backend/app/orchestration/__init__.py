@@ -1,1 +1,1 @@
-"""Future workflow orchestration."""
+"""Deterministic claim processing."""

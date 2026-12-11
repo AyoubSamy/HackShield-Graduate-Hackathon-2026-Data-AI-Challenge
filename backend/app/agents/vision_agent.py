@@ -47,6 +47,8 @@ class VisionAgent:
         self,
         attachment: PreparedAttachment,
         classification: ClassificationResult | None = None,
+        *,
+        prepared_content: PreparedContent | None = None,
     ) -> VisionAgentResult:
         started = time.perf_counter()
         timings: dict[str, float] = {}
@@ -70,7 +72,9 @@ class VisionAgent:
 
         preparation_started = time.perf_counter()
         try:
-            prepared = await asyncio.to_thread(prepare_attachment, attachment)
+            prepared = prepared_content
+            if prepared is None:
+                prepared = await asyncio.to_thread(prepare_attachment, attachment)
         except AttachmentPreparationError as exc:
             timings["preparation"] = (time.perf_counter() - preparation_started) * 1000
             return _failed(attachment.source_ref, "preparation", exc.code, "Image content could not be safely prepared.", timings, started)

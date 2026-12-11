@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     svg_render_timeout_seconds: float = Field(default=10.0, gt=0, le=30, allow_inf_nan=False)
 
     data_dir: Path = _PROJECT_ROOT / "data"
+    contracts_dir: Path = _PROJECT_ROOT / "contracts"
     groq_api_key: SecretStr = SecretStr("")
     groq_model: str = "openai/gpt-oss-20b"
 

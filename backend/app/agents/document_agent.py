@@ -61,6 +61,8 @@ class DocumentAgent:
         self,
         attachment: PreparedAttachment,
         classification: ClassificationResult,
+        *,
+        prepared_content: PreparedContent | None = None,
     ) -> DocumentExtractionResult:
         started = time.perf_counter()
         timings: dict[str, float] = {}
@@ -124,7 +126,11 @@ class DocumentAgent:
 
         preparation_start = time.perf_counter()
         try:
-            prepared = prepare_attachment(attachment)
+            prepared = prepared_content if prepared_content is not None else prepare_attachment(attachment)
+            if prepared.source_ref != attachment.source_ref:
+                raise AttachmentPreparationError(
+                    "source_reference_mismatch", "Prepared content does not match the attachment.",
+                )
         except (AttachmentPreparationError, OSError, ValueError) as exc:
             code = exc.code if isinstance(exc, AttachmentPreparationError) else "attachment_preparation_failed"
             errors.append(_error("preparation", code, "Attachment content could not be prepared."))

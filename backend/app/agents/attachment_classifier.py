@@ -6,6 +6,7 @@ from app.processing.attachment_preparation import (
     MAX_BINARY_ATTACHMENT_BYTES,
     MAX_TEXT_ATTACHMENT_BYTES,
     AttachmentPreparationError,
+    PreparedContent,
     prepare_attachment,
 )
 from app.schemas.classification import ClassificationResult, SemanticClassification
@@ -36,12 +37,16 @@ class AttachmentClassificationAgent:
     def __init__(self, gemini_client: GeminiClient) -> None:
         self._gemini_client = gemini_client
 
-    def classify(self, attachment: PreparedAttachment) -> ClassificationResult:
+    def classify(
+        self, attachment: PreparedAttachment, *, prepared_content: PreparedContent | None = None,
+    ) -> ClassificationResult:
         """Return a semantic result or a sanitized per-attachment failure."""
         try:
-            prepared = prepare_attachment(attachment)
+            prepared = prepared_content if prepared_content is not None else prepare_attachment(attachment)
         except AttachmentPreparationError as exc:
             return self._failure(attachment.source_ref, exc.code, exc.message)
+        if prepared.source_ref != attachment.source_ref:
+            return self._failure(attachment.source_ref, "source_reference_mismatch", "Prepared content does not match the attachment.")
 
         binary_attachment = (
             GeminiAttachment(prepared.data, prepared.prepared_mime_type)
