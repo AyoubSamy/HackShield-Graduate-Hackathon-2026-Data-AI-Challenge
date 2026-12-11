@@ -169,3 +169,27 @@ seconds. This small smoke test does not measure classification accuracy or estab
 authenticity or actual damage. The third observed client-call latency exceeded the nominal
 30-second timeout by about 46 ms; the SDK timeout is not a strict end-to-end wall-clock
 deadline.
+
+## Deterministic form evidence extraction
+
+`extract_form_evidence(claim: Claim) -> list[Evidence]` accepts an already validated,
+normalized Claim DTO. It emits `form` evidence for the declared incident date, nonblank
+incident type, description and location, estimated amount, policy identifier, and present
+declaration metadata (`declared_at`, `reported_by`). The demo DTO's nonblank policy
+`coverage` and numeric `deductible_eur` are also preserved as form declarations; they are
+not contract evidence or a coverage decision. Missing optional values produce no evidence.
+Claim IDs, the default `domain`, and attachment paths are not extracted.
+
+Evidence IDs use the stable `ev-form-<field>` convention. Source references use
+`claim:<claim_id>#/<canonical Claim DTO path>`; these identify normalized fields and do
+not claim to be pointers into the original JSON, whose demo and synthetic shapes differ.
+Ordering follows the declared incident fields, amount, policy ID, metadata, then embedded
+policy declarations. Confidence is `1.0` for deterministic extraction fidelity from a
+validated DTO only; it says nothing about truth, damage accuracy, coverage, or fraud.
+Statements consistently describe what the claimant or form declares. The extractor does
+not inspect attachments, access files or networks, invoke Gemini, or make business
+decisions. Its returned `Evidence` instances are validated by the existing Pydantic DTO.
+Verification on 2026-12-11 ingested the demonstration claim and all four synthetic claims
+successfully and produced 8, 6, 6, 6, and 6 evidence items respectively. Extraction-only
+latencies measured 0.323, 0.190, 0.101, 0.259, and 0.101 ms. The full backend suite passed
+426 tests (one pre-existing Starlette deprecation warning) against a 416-test baseline.
