@@ -71,3 +71,7 @@ result = ingest_claim(
     allowed_root=Path("data").resolve(),  # trusted application configuration
 )
 ```
+
+## Evidence item contract
+
+`backend.app.schemas.evidence.Evidence` represents one factual statement from one source. Extraction agents will create these items with an official source type, preserve a source reference for traceability, and use `attributes` for structured JSON facts. `confidence` describes confidence in extracting or observing that statement; it does not represent honesty, fraud, coverage, or decision correctness. An Evidence item is not the complete EvidenceStore: collection, fraud, and consistency results remain separate contracts and are not modeled here.
